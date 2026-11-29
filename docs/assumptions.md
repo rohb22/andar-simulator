@@ -69,7 +69,7 @@ whenever an assumption changes (AGENTS §13). Statuses:
 | N3 | Edits are a JSON ops list re-applied to the untouched plain-XML base; a failed apply never destroys the last valid net. | [DECISION] | §8 reproducibility |
 | N4 | Approach labels N/E/S/W derive from travel bearing into the junction (traffic "comes from" that side); the UI shows a mapping step when CSV labels differ. | [DECISION] | §7 mapping requirement |
 | N5 | bbox OSM fetch uses Overpass (free, rate-limited; area ≤ 0.5 km², retries with backoff); .osm.xml file upload is always available. | [DECISION] | Free + reliable fallback |
-| N6 | Dev uses the installed native SUMO (`SUMO_HOME`); Docker uses Debian's `sumo` package. Versions recorded here: dev = *(fill in Task 1.1)*, container = *(fill in Task 5.1)*; any drift noted. | [DECISION] | No paid binaries; ARM-safe image |
+| N6 | Dev uses the installed native SUMO (`SUMO_HOME`); Docker uses Debian's `sumo` package. Recorded versions: dev = Eclipse SUMO **1.26.0** with `sumolib`/`traci` pinned to **1.26.0** (Task 1.1, 2026-11-29); container = *(fill in Task 5.1)*; any drift noted. | [DECISION] | No paid binaries; ARM-safe image |
 | N7 | The intersection target junction is auto-picked (most incoming edges) and user-correctable via API/UI. | [DECISION] | One-intersection scope |
 
 ## Anything added later
