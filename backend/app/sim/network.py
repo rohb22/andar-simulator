@@ -1,0 +1,241 @@
+"""Inspect a SUMO network: approaches, compass labels and turn classification.
+
+Everything downstream (demand CSV mapping, per-approach metrics, enforcer plans)
+addresses a movement as ``(approach label, turn)``. Both labels are derived from
+geometry only, never from edge names, so they work on any imported OSM network.
+
+Conventions (AGENTS.md §7, docs/tasks/phase-1.md Task 1.5):
+
+* SUMO `.net.xml` coordinates are projected metres with **x east, y north**.
+* Bearing is ``degrees(atan2(dx, dy)) % 360``: north = 0, clockwise.
+* A road edge is always directed from its ``from`` node to its ``to`` node. An
+  *approach* ends at the junction, so its last shape segment points into the
+  junction. An *exit* starts at the junction, so its first shape segment points
+  away from it.
+* The approach label is the side the traffic comes **from**, i.e. the compass
+  side opposite to the inbound travel bearing. The north arm's traffic travels
+  south (bearing ~180°) and is therefore labelled ``"N"``.
+
+sumolib API actually used (sumolib 1.26.0, checked before writing this module):
+``Net.getNode`` / ``Net.hasNode``, ``Node.getIncoming()``,
+``Node.getConnections()``, ``Connection.getFrom()`` / ``getTo()``,
+``Edge.getLaneNumber()`` and ``Edge.getShape()``.
+
+``Net.getConnections(from_edge, to_edge)`` does **not** exist in this version and
+``Edge.getConnections()`` requires a ``toEdge`` argument, so the junction's
+connections are read from ``Node.getConnections()`` instead.
+"""
+
+import math
+from collections import Counter
+from dataclasses import dataclass, replace
+
+import sumolib
+from sumolib.net.edge import Edge
+
+# Bearing windows in degrees for the side a road comes FROM (Task 1.5). These
+# are fixed compass geometry, not tunable model parameters, so they stay here.
+_SOURCE_NORTH = (157.5, 202.5)  # travel southbound -> road is on the north side
+_SOURCE_WEST = (67.5, 112.5)  # travel eastbound -> road is on the west side
+_SOURCE_EAST = (247.5, 292.5)  # travel westbound -> road is on the east side
+_SOURCE_SOUTH_WRAP = 22.5  # south window wraps through north: (337.5, 360] U [0, 22.5]
+_SOURCE_SOUTH_START = 337.5  # lower bound of the wrapped south window
+
+# Turn classification thresholds in degrees (Task 1.5).
+_STRAIGHT_MAX_DEG = 45.0  # smaller angle than this is straight through
+_UTURN_MIN_DEG = 135.0  # larger angle than this is a U-turn, which we refuse
+
+# Deterministic ordering for turn lists: left, through, right.
+_TURN_ORDER = {"L": 0, "T": 1, "R": 2}
+# Deterministic ordering for approaches in reports.
+_LABEL_ORDER = {"N": 0, "E": 1, "S": 2, "W": 3}
+
+
+class UTurnNotSupported(Exception):
+    """A connection reverses direction; the project only models L/T/R movements."""
+
+
+@dataclass(frozen=True)
+class Approach:
+    """An incoming edge at one junction: id, lane count and compass label."""
+
+    edge_id: str
+    lane_count: int
+    label: str
+
+
+@dataclass(frozen=True)
+class TurnPair:
+    """One (approach, turn, exit) movement with both compass labels."""
+
+    from_edge_id: str
+    turn: str
+    to_edge_id: str
+    from_label: str
+    to_label: str
+
+
+def load_net(net_path) -> sumolib.net.Net:
+    """Read a `.net.xml` with connections and traffic-light programs loaded."""
+    return sumolib.net.readNet(str(net_path), withConnections=True, withPrograms=True)
+
+
+def _bearing(dx: float, dy: float) -> float:
+    """Compass bearing of a direction vector: north = 0, clockwise, in [0, 360)."""
+    return math.degrees(math.atan2(dx, dy)) % 360.0
+
+
+def _unit(dx: float, dy: float, edge_id: str) -> tuple[float, float]:
+    """Normalise a direction vector, refusing zero-length geometry."""
+    length = math.hypot(dx, dy)
+    if length == 0.0:
+        raise ValueError(f"edge {edge_id!r} has a zero-length shape segment")
+    return dx / length, dy / length
+
+
+def _first_segment(edge: Edge) -> tuple[float, float]:
+    """Unit vector of the shape's first segment (away from the from-node)."""
+    shape = edge.getShape()
+    if len(shape) < 2:
+        raise ValueError(f"edge {edge.getID()!r} has fewer than two shape points")
+    return _unit(shape[1][0] - shape[0][0], shape[1][1] - shape[0][1], edge.getID())
+
+
+def _last_segment(edge: Edge) -> tuple[float, float]:
+    """Unit vector of the shape's last segment (into the to-node)."""
+    shape = edge.getShape()
+    if len(shape) < 2:
+        raise ValueError(f"edge {edge.getID()!r} has fewer than two shape points")
+    return _unit(
+        shape[-1][0] - shape[-2][0], shape[-1][1] - shape[-2][1], edge.getID()
+    )
+
+
+def _source_label(bearing: float) -> str:
+    """Map a travel bearing to the compass side the traffic comes from."""
+    if _SOURCE_NORTH[0] < bearing <= _SOURCE_NORTH[1]:
+        return "N"
+    if _SOURCE_WEST[0] < bearing <= _SOURCE_WEST[1]:
+        return "W"
+    if _SOURCE_EAST[0] < bearing <= _SOURCE_EAST[1]:
+        return "E"
+    if bearing > _SOURCE_SOUTH_START or bearing <= _SOURCE_SOUTH_WRAP:
+        return "S"
+    raise ValueError(
+        f"bearing {bearing:.1f} degrees is not within a cardinal compass window; "
+        "only N/E/S/W arms are supported (a diagonal arm needs a human decision)"
+    )
+
+
+def approach_label(edge: Edge) -> str:
+    """Return the compass label of the side an approach edge comes from."""
+    dx, dy = _last_segment(edge)
+    return _source_label(_bearing(dx, dy))
+
+
+def _exit_label(edge: Edge) -> str:
+    """Return the compass label of the side an exit edge leads to.
+
+    The exit's travel direction points away from the junction, so its compass
+    side is the source side of the reversed direction: a northbound exit leads
+    to the north arm and is labelled ``"N"``.
+    """
+    dx, dy = _first_segment(edge)
+    return _source_label((_bearing(dx, dy) + 180.0) % 360.0)
+
+
+def _require_junction(net: sumolib.net.Net, junction_id: str):
+    """Return the junction node, with a clear error when the id does not exist."""
+    if not net.hasNode(junction_id):
+        raise ValueError(f"junction {junction_id!r} is not in this network")
+    return net.getNode(junction_id)
+
+
+def junction_approaches(net: sumolib.net.Net, junction_id: str) -> list[Approach]:
+    """List the real incoming edges of `junction_id` with compass labels.
+
+    A junction whose two arms fall in the same compass window would otherwise
+    produce duplicate labels; those get ``[edge_id]`` appended so callers can
+    still tell them apart (the fixture does not hit this).
+    """
+    node = _require_junction(net, junction_id)
+    approaches = [
+        Approach(edge.getID(), edge.getLaneNumber(), approach_label(edge))
+        for edge in node.getIncoming()
+        if not edge.getID().startswith(":")
+    ]
+    approaches.sort(key=lambda a: (_LABEL_ORDER.get(a.label, len(_LABEL_ORDER)), a.edge_id))
+
+    duplicates = Counter(a.label for a in approaches)
+    return [
+        replace(a, label=f"{a.label}[{a.edge_id}]")
+        if duplicates[a.label] > 1
+        else a
+        for a in approaches
+    ]
+
+
+def classify_turn(net: sumolib.net.Net, from_edge: Edge, to_edge: Edge) -> str:
+    """Classify a movement as ``"L"``, ``"T"`` or ``"R"``.
+
+    Uses the signed angle between the inbound heading on `from_edge` and the
+    outbound heading on `to_edge`. In x-east/y-north coordinates a positive
+    cross product (``v_in x v_out > 0``) means the exit is to the driver's left.
+
+    Raises `UTurnNotSupported` for reversals, which cannot occur after
+    ``--no-turnarounds`` and would otherwise corrupt demand mapping.
+    """
+    vin_x, vin_y = _last_segment(from_edge)
+    vout_x, vout_y = _first_segment(to_edge)
+
+    dot = max(-1.0, min(1.0, vin_x * vout_x + vin_y * vout_y))
+    angle = math.degrees(math.acos(dot))
+    if angle > _UTURN_MIN_DEG:
+        raise UTurnNotSupported(
+            f"{from_edge.getID()!r} -> {to_edge.getID()!r} is a U-turn "
+            f"({angle:.1f} degrees); only L/T/R movements are supported"
+        )
+
+    cross = vin_x * vout_y - vin_y * vout_x
+    if angle < _STRAIGHT_MAX_DEG:
+        return "T"
+    return "L" if cross > 0 else "R"
+
+
+def turn_pairs(net: sumolib.net.Net, junction_id: str) -> list[TurnPair]:
+    """List every real (approach, turn, exit) movement at `junction_id`.
+
+    One physical movement can have several lane-to-lane connections, so results
+    are de-duplicated by ``(from_edge_id, to_edge_id)``. Internal ``:``-prefixed
+    edges are skipped; they are junction geometry, not approaches or exits.
+    U-turns are not filtered out: after ``--no-turnarounds`` their presence is a
+    real network problem, and `classify_turn` raises for them.
+    """
+    node = _require_junction(net, junction_id)
+
+    pairs: dict[tuple[str, str], TurnPair] = {}
+    for connection in node.getConnections():
+        from_edge = connection.getFrom()
+        to_edge = connection.getTo()
+        if from_edge.getID().startswith(":") or to_edge.getID().startswith(":"):
+            continue
+        key = (from_edge.getID(), to_edge.getID())
+        if key in pairs:
+            continue
+        pairs[key] = TurnPair(
+            from_edge_id=from_edge.getID(),
+            turn=classify_turn(net, from_edge, to_edge),
+            to_edge_id=to_edge.getID(),
+            from_label=approach_label(from_edge),
+            to_label=_exit_label(to_edge),
+        )
+
+    return sorted(
+        pairs.values(),
+        key=lambda p: (
+            _LABEL_ORDER.get(p.from_label, len(_LABEL_ORDER)),
+            p.from_label,
+            _TURN_ORDER.get(p.turn, len(_TURN_ORDER)),
+            p.to_edge_id,
+        ),
+    )
