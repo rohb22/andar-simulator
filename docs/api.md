@@ -1,0 +1,259 @@
+# API Contract — ANDAR Simulator
+
+**Source of truth for endpoints.** Update this file **before** changing any
+endpoint (AGENTS §12). The backend implements exactly this; the frontend types
+mirror it. The FastAPI backend serves at the URL configured by the deployer
+(e.g. `http://<host>:8000`); the frontend learns it from `VITE_API_URL`.
+
+- Transport: JSON unless stated (file uploads are `multipart/form-data`).
+- Timestamps: ISO-8601 UTC strings.
+- All long work (simulate, optimize) is **async**: POST returns a Job; poll
+  `GET /jobs/{job_id}` until `done` or `failed`.
+- No auth in v1 (free/demo deployment). Limitation documented in README.
+
+## Error envelope
+
+Every non-2xx response uses one shape (FastAPI exception handlers produce it):
+
+```json
+{
+  "error": {
+    "code": "VALIDATION",
+    "message": "demand CSV row 5: count is -3",
+    "details": ["CSV row 5", "count must be >= 0"]
+  }
+}
+```
+
+| HTTP | code | When |
+|---|---|---|
+| 400 | `VALIDATION` | Invalid input (CSV contents, edit ops, bad params) |
+| 400 | `OVERPASS_FAILED` | Overpass fetch failed after retries (use file upload instead) |
+| 400 | `AREA_TOO_LARGE` | bbox > 0.5 km² — this tool is for one intersection |
+| 404 | `NOT_FOUND` | Unknown project/job/result id |
+| 409 | `PRECONDITION` | Project not ready (e.g. optimize before demand upload) |
+| 409 | `JOB_RUNNING` | Another job is already active for this project |
+| 500 | `SUMO_FAILED` | SUMO exited nonzero; `details` carries the stderr tail |
+| 503 | `INTERNAL` | Unexpected backend error |
+
+## Core schemas (Pydantic v2 style)
+
+```python
+class BBox(BaseModel):
+    min_lon: float; min_lat: float; max_lon: float; max_lat: float
+
+class Project(BaseModel):
+    id: str                      # "p_<8hex>"
+    name: str
+    source: Literal["bbox", "osm_file"]
+    created_at: datetime
+    junction_id: str | None       # selected target junction
+    status: Literal["new", "network_ready", "demand_ready"]
+
+class EditOp(BaseModel):          # closed set of 5 (AGENTS §8)
+    op: Literal["set_lane_count", "set_speed", "toggle_one_way",
+                "set_turn_permission", "set_junction_type"]
+    # set_lane_count:  edge_id: str, count: int (1..8)
+    # set_speed:        edge_id: str, speed_kmh: float (5..100)
+    # toggle_one_way:   edge_id: str
+    # set_turn_permission: from_edge: str, to_edge: str, allowed: bool
+    # set_junction_type: junction_id: str,
+    #     jtype: Literal["traffic_light", "priority", "unregulated"]
+
+class CsvError(BaseModel):
+    code: str; row: int; message: str
+
+class PeriodSummary(BaseModel):
+    id: str; label: str; window: str         # "07:00-09:00"
+    status: Literal["complete", "no_data"]
+    total_vehicles: int
+    covered_minutes: int
+    assumed_zero: list[str]                  # labeled "assumed" in UI
+
+class DemandSummary(BaseModel):
+    valid: bool
+    errors: list[CsvError]
+    intersection_id: str | None
+    classes_present: list[str]
+    periods: list[PeriodSummary]
+
+class Metrics(BaseModel):
+    avg_delay_s: float;  avg_delay_per_approach: dict[str, float]
+    avg_queue_veh: float; max_queue_veh: float
+    queue_per_approach: dict[str, float]
+    throughput_vph: float
+    inserted: int; completed: int; teleports: int; collisions: int
+    warmup_s: int; eval_s: int; seeds: list[int]
+    score: float
+    weights: dict[str, float]                # {"w1": .., "w2": .., "w3": ..}
+
+class GehPair(BaseModel):
+    approach: str; turn: str; observed: float; simulated: float; geh: float
+
+class GehReport(BaseModel):
+    status: Literal["matches", "does_not_match", "no_data"]
+    pct_under_5: float
+    pairs: list[GehPair]
+
+class TimingPlan(BaseModel):
+    cycle_s: int; yellow_s: float; all_red_s: float
+    phases: list[Phase]                      # [{street: "NS"|"EW", green_s: int,
+                                             #   left_turns: "permitted"}]
+    min_green_s: int; max_cycle_s: int
+
+class PlanOutput(BaseModel):
+    period_id: str; period_label: str; window: str
+    kind: Literal["signalized", "enforcer"]
+    plan: TimingPlan
+    text: str                                # human-executable plan text
+    before: Metrics; after: Metrics
+    improvement: dict[str, float]            # delay_delta_s, queue_delta_veh, throughput_delta_vph
+    validation: GehReport
+    objective: str                           # "min w1*avg_delay + w2*avg_queue - w3*throughput"
+    weights: dict[str, float]
+    generated_at: datetime
+
+class Job(BaseModel):
+    id: str                                  # "j_<8hex>"
+    kind: Literal["simulate", "optimize"]
+    project_id: str
+    status: Literal["queued", "running", "done", "failed"]
+    progress: int                            # 0..100
+    step: str | None                         # e.g. "evaluating candidate 12/40"
+    error: dict | None                       # error envelope object on failure
+    result: dict | None                      # inline payload when done
+    created_at: datetime; updated_at: datetime
+```
+
+## Job lifecycle
+
+`queued` → `running` → `done | failed`.
+- Created via `POST /projects/{id}/simulate` or `/optimize`; returns `202` + Job.
+- `progress`: simulate = 0→100 across seeds; optimize = evaluated_candidates /
+  total_candidates × 100, with `step` naming the current candidate.
+- `done` → `result` inline (see endpoint schemas) and persisted under
+  `data/projects/<id>/results/`.
+- `failed` → `error` is the envelope; `SUMO_FAILED` carries the stderr tail.
+- One active job per project; a second POST returns `409 JOB_RUNNING`.
+- Backend restart: `running` jobs are marked `failed` ("interrupted by restart").
+
+## Endpoints
+
+### GET /health
+`200 {"status": "ok", "sumo_version": "1.xx.x", "cpu_workers": 3}`
+
+### POST /projects
+Create one intersection project. Either JSON body (bbox) or multipart (file):
+
+- JSON: `{"name": "National Ave x Tupi St", "bbox": {..BBox..}}`
+  → backend fetches OSM via Overpass (free), saves raw `.osm.xml`, builds net.
+- Multipart: fields `name` + `osm_file` (an `.osm`/`.osm.xml` export, XML only).
+
+`bbox` max area 0.5 km² (`AREA_TOO_LARGE` otherwise). After network build the
+backend auto-selects the junction with the most incoming edges as the target
+and returns it plus alternatives.
+
+`201` → `{"project": Project, "junction_candidates": [{"id": str, "label": str,
+"incoming_edges": int, "junction_type": str}]}`
+Errors: `400 OVERPASS_FAILED | AREA_TOO_LARGE`, `500 SUMO_FAILED`.
+
+### POST /projects/{id}/junction
+`{"junction_id": "..."}` → switch the target junction. `200` → Project.
+Rebuilds approach/turn mapping. Errors: `404`, `400 VALIDATION`.
+
+### GET /projects
+`200` → `{"projects": [Project]}`
+
+### GET /projects/{id}
+`200` → `{"project": Project}` · `404`
+
+### GET /projects/{id}/network
+Display geometry for the viewer/editor:
+
+```json
+{
+  "junctions": [{"id": "...", "type": "traffic_light", "lon": .., "lat": ..}],
+  "edges": [{"id": "...", "from_junction": "...", "to_junction": "...",
+             "name": "North Arm", "lane_count": 1, "speed_kmh": 30.0,
+             "one_way": false, "label": "N",
+             "shape": [[121.0475, 14.4093], ...],
+             "lanes": [{"index": 0, "speed_kmh": 30.0, "allows": ["passenger"]}]}],
+  "turns": [{"from_edge": "...", "to_edge": "...", "turn": "L",
+             "from_label": "N", "to_label": "E"}],
+  "junction_id": "<selected>", "network_version": 2
+}
+```
+`label` present only for edges touching the selected junction. Errors: `404`.
+
+### GET /projects/{id}/network/edits
+`200` → `{"ops": [EditOp], "network_version": int}`
+
+### POST /projects/{id}/network/edits
+Body: `{"ops": [EditOp]}` — the **full, complete** ops list (not a delta).
+Semantics: base plain-XML is regenerated from OSM, all ops applied in order, net
+rebuilt and validated. Sending `[]` resets to the OSM base.
+
+`200` → `{"project": Project, "network_version": int, "valid": true, "errors": []}`
+`400 VALIDATION` → `{"valid": false, "errors": [{"code": "EDIT_FAILED",
+"message": "edge 'x' does not exist", "details": [...]}]}` — previous valid
+network is kept; failed ops list is stored for review.
+
+### POST /projects/{id}/demand
+Multipart: `csv_file` (the counts CSV) + optional `approach_map`
+(`{"NE": "N"}` — remap CSV approach labels to network labels; part of the
+mapping-review step in AGENTS §7).
+
+`200` → `{"demand": DemandSummary}` — includes per-period status; `no_data`
+periods must be filled by the user: optimize refuses them (stop and ask).
+Errors: `400 VALIDATION` (with every CSV error listed), `404`.
+
+### GET /projects/{id}/demand
+`200` → `{"demand": DemandSummary, "approach_map": {...}}` · `404`
+
+### POST /projects/{id}/simulate
+Body: `{"period_id": "am_peak", "scenario": "before"}` — `scenario` optional,
+`"before"` (default) = current network with its existing/absent control.
+Preconditions: network + demand ready (`409 PRECONDITION` otherwise).
+
+`202` → Job. `result` on done:
+```json
+{"period_id": "am_peak", "scenario": "before", "metrics": Metrics,
+ "validation": GehReport}
+```
+
+### POST /projects/{id}/optimize
+Body: `{"periods": ["am_peak", "pm_peak"], "seeds": 3}` — both optional.
+Defaults: all periods with status `complete`; `seeds` = config default (max 5).
+
+`202` → Job. `result` on done:
+```json
+{"periods": [PlanOutput], "cache_hits": 12, "wall_time_s": 231.4,
+ "objective": "min w1*avg_delay + w2*avg_queue - w3*throughput",
+ "weights": {"w1": 1.0, "w2": 1.0, "w3": 0.05}}
+```
+Periods with `no_data` are skipped and listed in `result.skipped_periods` with a
+message — never silently optimized.
+
+### GET /jobs/{job_id}
+`200` → Job (lifecycle above) · `404`
+
+### GET /projects/{id}/results
+`200` → `{"results": [{"id": "r_...", "kind": "simulate"|"optimize",
+"created_at": ..., "periods": [...]}]}`
+
+### GET /projects/{id}/results/{result_id}
+`200` → the stored `result` payload of that job · `404`
+
+### GET /projects/{id}/plans
+Latest recommendation per period:
+`200` → `{"generated_at": ..., "plans": [PlanOutput], "note":
+"simulated estimates — validate with field observations"}`
+`404` if no optimization has run yet.
+
+## Demo mode (no API involved)
+
+The frontend build ships static JSON copies under `/demo/` (from `data/demo/`):
+`/demo/index.json` (project list) and `/demo/<slug>/{project,network,demand,
+results,plans}.json` — byte-for-byte the same shapes as the endpoints above.
+When `/health` is unreachable, the frontend renders these read-only with a
+"Backend offline — demo mode" banner (AGENTS §11).

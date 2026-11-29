@@ -1,0 +1,63 @@
+"""The one module that owns every numeric constant in the backend.
+
+AGENTS.md §6 and docs/PLAN.md §1.6: no other backend module may define numeric
+constants. Values marked GUESS still need a cited source or human confirmation;
+see `docs/assumptions.md`.
+"""
+
+from pathlib import Path
+
+# Repo root: backend/app/config.py -> app -> backend -> repo root.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# Root of all project data (networks, demand, runs, results).
+DATA_DIR = REPO_ROOT / "data"
+# One sub-folder per intersection project.
+PROJECTS_DIR = DATA_DIR / "projects"
+# Committed pre-computed demo projects, served when the backend is offline (AGENTS §11).
+DEMO_DIR = DATA_DIR / "demo"
+# Scratch space for generated networks, runs and inspection output.
+TMP_DIR = DATA_DIR / "tmp"
+
+# Fixed seeds for reproducible runs; every candidate is evaluated on all of them (AGENTS §7).
+SEEDS = [3, 7, 11]
+# Warm-up time excluded from metrics, in simulated seconds (AGENTS §11).
+WARMUP_S = 300
+# Capped evaluation slice after warm-up, in simulated seconds (AGENTS §11).
+EVAL_S = 1800
+
+# Yellow change interval, seconds. GUESS — see docs/assumptions.md.
+YELLOW_S = 3.0
+# All-red clearance interval, seconds. GUESS — see docs/assumptions.md.
+ALL_RED_S = 1.0
+# Minimum green time per phase, seconds. GUESS — see docs/assumptions.md.
+MIN_GREEN_S = 7
+# Minimum cycle length, seconds. GUESS — see docs/assumptions.md.
+MIN_CYCLE_S = 45
+# Maximum cycle length, seconds. GUESS — see docs/assumptions.md.
+MAX_CYCLE_S = 120
+
+# Objective weights for avg delay, avg queue and -throughput (AGENTS §9).
+# GUESS — needs human confirmation (docs/OPEN_QUESTIONS.md #1).
+SCORE_WEIGHTS = {"w1": 1.0, "w2": 1.0, "w3": 0.05}
+
+# Mean road space one queued vehicle occupies, metres; converts queue metres to
+# vehicles. GUESS — see docs/assumptions.md.
+EFFECTIVE_VEHICLE_LENGTH_M = 7.0
+
+# netconvert options shared by every network build; documented in docs/assumptions.md.
+NETCONVERT_BASE_OPTS = [
+    "--geometry.remove",
+    "--junctions.join",
+    "--tls.discard-simple",
+    "--tls.join",
+    "--no-turnarounds",
+]
+
+# Oldest SUMO release the backend supports (docs/tasks/phase-1.md Task 1.1).
+MIN_SUMO_VERSION = "1.19"
+
+
+def ensure_dirs() -> None:
+    """Create the data directories lazily, so importing this module has no side effects."""
+    for path in (DATA_DIR, PROJECTS_DIR, DEMO_DIR, TMP_DIR):
+        path.mkdir(parents=True, exist_ok=True)
