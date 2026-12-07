@@ -220,6 +220,45 @@ and harmless.
 `409 JOB_RUNNING` when a job is queued or running for the project (wait for
 it to finish, or let it fail, before deleting).
 
+### GET /projects/{id}/intersection
+The curated intersection: which junction node(s) form its centre and what each
+touching edge is. Stored at `<project>/net/intersection.json`; with nothing
+stored, the backend proposes the largest junction in the network as the centre
+and derives default roles from edge direction, so the editor always opens with
+something sensible.
+
+`200` → `{"intersection": {"center_junctions": [ids], "edges": {edge_id:
+{"name": str | null, "role": "entering" | "exiting" | "excluded"}},
+"phase_order": [edge_ids]}, "arms": [{"edge": id, "name": str | null,
+"role": ..., "lanes": int, "from_label": str | null}], "warnings": []}`
+
+`arms` lists every edge touching the centre. Defaults: an edge whose
+to-junction is a centre node is `entering`, one whose from-junction is
+`exiting`; a two-way street therefore shows as one entering and one exiting
+arm. Edges **between** centre nodes are internal and are never arms.
+
+### POST /projects/{id}/intersection
+Body `{"center_junctions": [...], "edges": {edge_id: {"name", "role"}},
+"phase_order": [...]}` — full replacement (same semantics as edits). Rules:
+centre junction ids must exist; edges must touch the centre; roles must be
+valid; `phase_order` may list only kept entering edges.
+
+`200` → the stored intersection + `arms` + `warnings` + `note`. When the set
+of kept entering arms changed, stored demand is cleared (its approach mapping
+was built for the old arms) and `note` says so — exactly like a junction
+switch. `400 VALIDATION` on invalid ids/roles.
+
+**Derived everywhere:**
+
+- **Phases** = one per kept entering arm (single-approach rule unchanged),
+  named by the arm's `name` (fallback: compass label, else `Arm <edge>`),
+  ordered by `phase_order`. `GET/POST /projects/{id}/phases` remain for
+  reading/overriding the derived plan.
+- **Demand** `approach` values may be an arm **name** (case-insensitive), a
+  compass label, or `edge:<id>`; errors list the valid arms by name.
+  Excluded edges never appear in any arm list, phase, metric or plan.
+- **Simulation / optimization** use only kept arms and their movements.
+
 ### GET /projects/{id}/network
 Display geometry for the viewer/editor:
 
