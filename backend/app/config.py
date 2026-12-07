@@ -38,6 +38,17 @@ MIN_CYCLE_S = 45
 # (e.g. 180 s); see docs/OPEN_QUESTIONS.md #12.
 MAX_CYCLE_S = 240
 
+# Time-of-day periods the scheme is optimized for: (id, label, start HH:MM,
+# end HH:MM). Counts bins are assigned whole to the period overlapping most of
+# the bin (docs/tasks/phase-2.md Task 2.2).
+# GUESS boundaries — needs human confirmation (OPEN_QUESTIONS #2); night wraps midnight
+PERIODS = [
+    ("am_peak", "AM Peak", "07:00", "09:00"),
+    ("midday", "Midday", "11:00", "14:00"),
+    ("pm_peak", "PM Peak", "17:00", "19:00"),
+    ("night", "Night", "22:00", "06:00"),
+]
+
 # Objective weights for avg delay, avg queue and -throughput (AGENTS §9).
 # GUESS — needs human confirmation (docs/OPEN_QUESTIONS.md #1).
 SCORE_WEIGHTS = {"w1": 1.0, "w2": 1.0, "w3": 0.05}
