@@ -263,13 +263,18 @@ def test_unmapped_approach_is_rejected_with_valid_labels_then_mapped(
     assert _status(project["id"]) == "demand_ready"
 
 
-# --- Diagonal arms (addendum D.1) -------------------------------------------
+# --- Diagonal arms (addendum D.1 / curation N9) ------------------------------
 
 
-def test_diagonal_arm_refuses_the_upload_with_the_plain_hint(
+def test_diagonal_arm_is_addressable_by_its_edge_key(
     data_dir: Path, diagonal_arm_net: Path
 ) -> None:
-    """A junction whose arm is diagonal cannot map counts: 400, never a 500."""
+    """A diagonal arm has no compass label but is still a curated demand arm.
+
+    Curation replaces the old "diagonal arms are never guessed" refusal: the
+    arm's token is ``edge:<id>`` until a human names it, and a simple total is
+    split across the kept entering arms exactly as before.
+    """
     project = db.create_project(
         data_dir / "app.db", name="Diagonal crossing", source="osm_file"
     )
@@ -284,22 +289,26 @@ def test_diagonal_arm_refuses_the_upload_with_the_plain_hint(
     net_path.write_bytes(diagonal_arm_net.read_bytes())
 
     response = _upload_fixture(project["id"], SIMPLE_INTERSECTION)
-    assert response.status_code == 400, response.text
-    error = response.json()["error"]
-    assert error["code"] == "VALIDATION"
-    # The Phase-1 bearing message plus the explicit way forward.
-    assert "bearing" in error["message"]
-    assert "not within a cardinal compass window" in error["message"]
-    assert (
-        "pick a 4-approach junction or edit the network "
-        "(diagonal arms are never guessed)" in error["message"]
-    )
+    assert response.status_code == 200, response.text
+    demand = response.json()["demand"]
+    assert all(period["status"] == "complete" for period in demand["periods"])
+    assert _status(project["id"]) == "demand_ready"
 
-    # Nothing was persisted and the project did not become demand-ready.
-    demand_dir = data_dir / "projects" / project["id"] / "demand"
-    assert not demand_dir.exists()
-    assert _status(project["id"]) == "network_ready"
-    assert client.get(f"/projects/{project['id']}/demand").status_code == 404
+    # The diagonal arm (the fixture's north approach, edge 201) is addressed by
+    # its explicit edge key; no compass label is invented for it.
+    edge_csv = """\
+time_start,time_end,approach,count
+07:00,08:00,edge:201,300
+"""
+    accepted = _upload(project["id"], "diagonal.csv", edge_csv)
+    assert accepted.status_code == 200, accepted.text
+    am_peak = next(
+        period
+        for period in accepted.json()["demand"]["periods"]
+        if period["id"] == "am_peak"
+    )
+    assert am_peak["status"] == "complete"
+    assert am_peak["total_vehicles"] == 300
 
 
 # --- T-junctions (addendum T.1) ---------------------------------------------
@@ -354,6 +363,69 @@ def test_t_junction_upload_succeeds_with_the_adjusted_split(data_dir: Path) -> N
     stored = client.get(f"/projects/{project['id']}/demand")
     assert stored.status_code == 200
     assert stored.json()["demand"] == demand
+
+
+# --- Curated arm names (addendum curation, Task C.2) ------------------------
+
+
+def _save_curation(project_id: str, updates: dict[str, dict], **document) -> dict:
+    """POST the default curation with per-edge updates; return the response body."""
+    default = client.get(f"/projects/{project_id}/intersection").json()
+    body = json.loads(json.dumps(default["intersection"]))
+    for edge_id, entry in updates.items():
+        body["edges"][edge_id].update(entry)
+    body.update(document)
+    response = client.post(f"/projects/{project_id}/intersection", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_demand_approach_can_be_an_arm_name(project: dict) -> None:
+    _save_curation(project["id"], {"201": {"name": "North Street"}})
+
+    named_csv = """\
+time_start,time_end,approach,count
+07:00,08:00,north street,300
+"""
+    response = _upload(project["id"], "named.csv", named_csv)
+    assert response.status_code == 200, response.text
+
+    demand = response.json()["demand"]
+    assert demand["format"] == "simple_approach"
+    am_peak = next(period for period in demand["periods"] if period["id"] == "am_peak")
+    assert am_peak["status"] == "complete"
+    assert am_peak["total_vehicles"] == 300
+    # The resolution is reported, never silent (the CSV used lower case).
+    assert any("North Street" in note for note in demand["notes"])
+    assert _status(project["id"]) == "demand_ready"
+
+
+def test_demand_on_an_excluded_arm_is_400_listing_valid_names(project: dict) -> None:
+    _save_curation(
+        project["id"],
+        {
+            "201": {"name": "North Street"},
+            "202": {"name": "Service Road", "role": "excluded"},
+            "203": {"name": "South Street"},
+            "204": {"name": "West Street"},
+        },
+    )
+
+    excluded_csv = """\
+time_start,time_end,approach,count
+07:00,08:00,edge:202,300
+"""
+    response = _upload(project["id"], "excluded.csv", excluded_csv)
+    assert response.status_code == 400, response.text
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION"
+    assert "'edge:202'" in error["message"]
+    # Valid arm names are listed; the excluded arm is not offered.
+    assert "North Street" in error["message"]
+    assert "South Street" in error["message"]
+    assert "West Street" in error["message"]
+    assert "Service Road" not in error["message"]
+    assert _status(project["id"]) == "network_ready"
 
 
 # --- Read-back --------------------------------------------------------------

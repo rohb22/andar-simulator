@@ -49,6 +49,11 @@ from pydantic import BaseModel, Field
 
 from app import config as cfg
 from app import db
+from app.api.demand import (
+    curated_turns,
+    demand_arms,
+    resolve_counts_approaches,
+)
 from app.api.projects import _db_path, _net_path, _project_dir
 from app.demand.expand import expand_counts
 from app.demand.flows import _covered_seconds, build_period_flows
@@ -71,7 +76,12 @@ from app.optimize.optimizer import (
 )
 from app.optimize.baseline import before_scenario
 from app.plans.generate import OBJECTIVE_TEXT, plans_payload
-from app.sim.network import junction_approaches, load_net, turns_by_approach
+from app.sim.curation import (
+    intersection_path,
+    load_or_default,
+    movements as curated_movements,
+)
+from app.sim.network import load_net
 from app.sim.vtypes import write_vtypes
 
 router = APIRouter()
@@ -316,12 +326,14 @@ def _seed_checks(seeds: int | None) -> tuple[list[int], str | None]:
 # --- Demand inputs (job time) -----------------------------------------------
 
 
-def _expanded_demand(project: dict, net) -> tuple[object, dict, object]:
+def _expanded_demand(project: dict, net) -> tuple[object, dict, object, dict, list]:
     """Re-expand the stored counts with the stored upload choices.
 
-    Returns ``(counts, meta, expanded)``. ``counts`` is the Task 2.2
-    `CountsResult` (format included, which decides the GEH granularity); the
-    expansion is the Task 2.3 one, exactly as the upload did it.
+    Returns ``(counts, meta, expanded, approach_edges, movements)``. ``counts``
+    is the Task 2.2 `CountsResult` (format included, which decides the GEH
+    granularity); the expansion is the Task 2.3 one, exactly as the upload did
+    it, but restricted to the curated intersection (Task C.2): approach names
+    resolve like the upload's, and excluded/internal edges never enter a flow.
     """
     project_id = project["id"]
     counts = load_counts(_project_dir(project_id))
@@ -330,21 +342,25 @@ def _expanded_demand(project: dict, net) -> tuple[object, dict, object]:
             f"project {project_id!r} has no stored counts; upload the demand CSV again"
         )
     meta = _stored_meta(project_id)
-    labels = [
-        approach.label
-        for approach in junction_approaches(net, project["junction_id"])
-    ]
+    document = load_or_default(
+        intersection_path(_project_dir(project_id)),
+        net,
+        center_junctions=project["junction_id"],
+    )
+    arm_list, tokens = demand_arms(document, net)
+    resolve_counts_approaches(counts, document, net, meta.get("approach_map") or {})
     expanded = expand_counts(
         counts,
-        labels,
+        [tokens[arm.edge_id] for arm in arm_list],
         turn_split=meta.get("turn_split"),
         assume_ph_mix=meta.get("assume_ph_mix"),
         counts_unit=meta.get("counts_unit") or "vehicles",
-        # Same movement map the upload used, from the same network: a T's stem
-        # must not gain a through turn at job time either (addendum T.1).
-        available_turns=turns_by_approach(net, project["junction_id"]),
+        # Same curated movement map the upload used: an excluded arm (or a
+        # T-junction's missing through turn) never gains a fabricated flow.
+        available_turns=curated_turns(document, net, tokens),
     )
-    return counts, meta, expanded
+    approach_edges = {tokens[arm.edge_id]: arm.edge_id for arm in arm_list}
+    return counts, meta, expanded, approach_edges, curated_movements(document, net)
 
 
 def _assigned_rows(rows: list, period_id: str) -> list:
@@ -431,7 +447,9 @@ def _build_simulate_fn(
         # of the same network (AGENTS.md §11; same call the CLI makes).
         normalise_net_for_cache(net_path)
         net = load_net(net_path)
-        counts, meta, expanded = _expanded_demand(project, net)
+        counts, _meta, expanded, approach_edges, curated_moves = _expanded_demand(
+            project, net
+        )
         period = _period_tuple(period_id)
 
         # `runs/simulate/<period>`: overwritten by a repeat request, so scratch
@@ -445,7 +463,9 @@ def _build_simulate_fn(
             cfg.WARMUP_S,
             cfg.EVAL_S,
             workdir / "flows.rou.xml",
-            approach_map=meta.get("approach_map") or {},
+            approach_map={},
+            movements=curated_moves,
+            approach_edges=approach_edges,
         )
         vtypes_path = write_vtypes(workdir / "vtypes.add.xml")
 
@@ -559,7 +579,9 @@ def _build_optimize_fn(
         net_path = _net_path(project_id)
         normalise_net_for_cache(net_path)
         net = load_net(net_path)
-        counts, _meta, expanded = _expanded_demand(project, net)
+        counts, _meta, expanded, _approach_edges, _movements = _expanded_demand(
+            project, net
+        )
 
         raw_results: list[dict] = []
         skipped: list[dict] = []

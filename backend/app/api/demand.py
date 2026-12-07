@@ -12,13 +12,14 @@ re-implementing any of their logic:
 * `app.demand.expand.expand_counts` — fills the dimensions simple counts do not
   have (turn split, class mix / all-cars, approach split, unit), labeling every
   inference in `demand.assumptions` (AGENTS.md §7: never silent defaults). The
-  turn split is restricted to the movements the junction really has, so a
-  T-junction's stem never gains a through turn (addendum T.1).
+  turn split is restricted to the movements the curated intersection really
+  has, so a T-junction's stem never gains a through turn (addendum T.1) and an
+  excluded arm is never counted.
 * `app.demand.flows.build_period_flows` — the label dry-run: before the upload
   is declared usable, every `complete` period is converted to flows in a
   scratch directory. This is validation only (no SUMO), and it turns a CSV
-  whose approach labels do not match the network into a 400 that lists the
-  valid labels plus the mapping hint, instead of a broken run much later.
+  whose approach labels do not match the curated arms into a 400 that lists the
+  valid arms plus the mapping hint, instead of a broken run much later.
 
 What one upload stores under `<project>/demand/`:
 
@@ -33,9 +34,10 @@ What one upload stores under `<project>/demand/`:
 the period statuses the simulate/optimize precondition checks read. Nothing is
 written — neither the counts nor `summary.json` — until the label dry-run has
 passed, and only then does the project become `demand_ready`; a rejected upload
-therefore leaves the previous demand exactly as it was. `approach_map` is
-applied at flow-build time (Phase-2 convention), so it is deliberately *not*
-baked into the stored counts rows.
+therefore leaves the previous demand exactly as it was. `approach_map` and the
+curated arm resolution are applied to the in-memory rows before expansion; the
+raw upload and its map are stored, so the stored counts keep the CSV's own
+labels and a job repeats the same resolution.
 
 Rejection shapes:
 
@@ -44,12 +46,12 @@ Rejection shapes:
   `POST /network/edits`, whose contract section documents a `valid`/`errors`
   payload for an invalid upload).
 * Unusable labels after mapping / bad `turn_split` / bad `counts_unit` — `400
-  VALIDATION` in the shared envelope, with the plain-language message (the flow
-  error already lists the valid approach labels and the mapping hint).
-* A diagonal arm at the target junction — `400 VALIDATION` with the Phase-1
-  bearing message plus "pick a 4-approach junction or edit the network (diagonal
-  arms are never guessed)". The network viewer still renders that arm (unlabeled)
-  and lists the reason in its `warnings` (addendum D.1).
+  VALIDATION` in the shared envelope, with the plain-language message (the arm
+  resolution already lists the valid arm names and the mapping hint).
+* A CSV approach that names no kept entering arm (an excluded edge, an old
+  junction's label, a typo) — `400 VALIDATION` listing the valid arm names. The
+  network viewer still renders every edge; the curation is where a human names
+  or excludes one.
 """
 
 from __future__ import annotations
@@ -76,7 +78,15 @@ from app.demand.store import (
     save_counts,
 )
 from app.models.errors import CODE_NOT_FOUND, CODE_VALIDATION, error_response
-from app.sim.network import junction_approaches, load_net, turns_by_approach
+from app.sim.curation import (
+    Arm,
+    Intersection,
+    arms as curated_arms,
+    intersection_path,
+    load_or_default,
+    movements as curated_movements,
+)
+from app.sim.network import load_net
 
 router = APIRouter()
 
@@ -90,14 +100,6 @@ SUMMARY_JSON = "summary.json"
 
 MESSAGE_NETWORK_MISSING = "network not built yet — create the project first"
 MESSAGE_NO_DEMAND = "no demand uploaded yet"
-
-# Appended when the selected junction has a diagonal arm: the viewer renders
-# the arm unlabelled, but counts cannot be mapped to an approach label without
-# a human decision (addendum D.1, AGENTS.md §15).
-MESSAGE_DIAGONAL_HINT = (
-    "pick a 4-approach junction or edit the network "
-    "(diagonal arms are never guessed)"
-)
 
 # Form-field default and the accepted `counts_unit` values (from Task 2.3).
 DEFAULT_COUNTS_UNIT = "vehicles"
@@ -302,18 +304,187 @@ def _periods_of(counts: CountsResult) -> list[dict]:
     ]
 
 
+# --- Curated approach resolution (Task C.2) ---------------------------------
+
+
+def _approach_tokens(arm_list: list[Arm]) -> dict[str, str]:
+    """The token each kept entering arm is addressed by, keyed by edge id.
+
+    The canonical token is the arm name when it is unique, else its compass
+    label when that is unambiguous, else ``edge:<id>``. Tokens are unique, so
+    every row the expansion produces can be routed back to exactly one edge.
+    """
+    name_counts: dict[str, int] = {}
+    for arm in arm_list:
+        name = (arm.name or "").strip()
+        if name:
+            key = name.casefold()
+            name_counts[key] = name_counts.get(key, 0) + 1
+    label_counts: dict[str, int] = {}
+    for arm in arm_list:
+        if arm.from_label:
+            label_counts[arm.from_label] = (
+                label_counts.get(arm.from_label, 0) + 1
+            )
+
+    tokens: dict[str, str] = {}
+    for arm in arm_list:
+        name = (arm.name or "").strip()
+        if name and name_counts[name.casefold()] == 1:
+            tokens[arm.edge_id] = name
+        elif arm.from_label and label_counts[arm.from_label] == 1:
+            tokens[arm.edge_id] = arm.from_label
+        else:
+            tokens[arm.edge_id] = f"edge:{arm.edge_id}"
+
+    # A name that collides with another arm's label/edge token would be
+    # ambiguous; fall back to the always-unique edge key for the colliding arms.
+    token_counts: dict[str, int] = {}
+    for token in tokens.values():
+        token_counts[token] = token_counts.get(token, 0) + 1
+    for edge_id, token in list(tokens.items()):
+        if token_counts[token] > 1:
+            tokens[edge_id] = f"edge:{edge_id}"
+    return tokens
+
+
+def demand_arms(document: Intersection, net) -> tuple[list[Arm], dict[str, str]]:
+    """The kept entering arms (natural order) and their canonical tokens."""
+    arm_list = [
+        arm for arm in curated_arms(document, net) if arm.role == "entering"
+    ]
+    return arm_list, _approach_tokens(arm_list)
+
+
+def arm_choices(arm_list: list[Arm]) -> str:
+    """The valid arm names, for an error message (``"X Street (N), E, edge:205"``)."""
+    choices: list[str] = []
+    for arm in arm_list:
+        name = (arm.name or "").strip()
+        if name and arm.from_label:
+            choices.append(f"{name} ({arm.from_label})")
+        elif name:
+            choices.append(name)
+        elif arm.from_label:
+            choices.append(arm.from_label)
+        else:
+            choices.append(f"edge:{arm.edge_id}")
+    return ", ".join(choices) or "(none)"
+
+
+def _resolve_approach(
+    raw: str, mapped: str, arm_list: list[Arm], tokens: dict[str, str]
+) -> str:
+    """Resolve one CSV approach value to its canonical token.
+
+    Order (docs/api.md): arm name (case-insensitive, trimmed), compass label,
+    then ``edge:<id>``. Never guesses: an ambiguous or unknown value raises with
+    the valid arm names listed.
+    """
+    cleaned = (mapped or "").strip()
+
+    named = [
+        arm
+        for arm in arm_list
+        if (arm.name or "").strip()
+        and (arm.name or "").strip().casefold() == cleaned.casefold()
+    ]
+    if len(named) == 1:
+        return tokens[named[0].edge_id]
+    if len(named) > 1:
+        raise ValueError(
+            f"approach {cleaned!r} names more than one arm "
+            f"({', '.join(arm.edge_id for arm in named)}); use edge:<edge-id> "
+            f"to pick one"
+        )
+
+    labelled = [arm for arm in arm_list if arm.from_label == cleaned]
+    if len(labelled) == 1:
+        return tokens[labelled[0].edge_id]
+    if len(labelled) > 1:
+        raise ValueError(
+            f"approach label {cleaned!r} is shared by more than one arm "
+            f"({', '.join(arm.edge_id for arm in labelled)}); use edge:<edge-id> "
+            f"to pick one"
+        )
+
+    if cleaned.startswith("edge:"):
+        edge_id = cleaned[len("edge:"):]
+        if edge_id in tokens:
+            return tokens[edge_id]
+
+    raise ValueError(
+        f"unknown approach {cleaned!r} after applying the approach mapping "
+        f"(CSV label {raw!r}); valid arms are: {arm_choices(arm_list)}. Map the "
+        "CSV's approach labels to these in the approach mapping step and retry"
+    )
+
+
+def resolve_counts_approaches(
+    counts: CountsResult,
+    document: Intersection,
+    net,
+    approach_map: dict[str, str] | None = None,
+) -> list[str]:
+    """Rewrite every row's approach to its curated token; return mapping notes.
+
+    `approach_map` (the user's CSV-label -> network-label mapping) is applied
+    first. ``simple_intersection`` rows have no approach and are left alone (the
+    expansion splits them across the kept entering arms). Raises ``ValueError``
+    with the valid arm names when a value names no kept entering arm — an
+    excluded edge can therefore never enter flows.
+    """
+    arm_list, tokens = demand_arms(document, net)
+    mapping = dict(approach_map or {})
+    if not arm_list:
+        raise ValueError(
+            "the curated intersection keeps no entering arm — mark at least one "
+            "arm as entering before uploading counts"
+        )
+
+    notes: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for row in counts.rows:
+        if row.approach is None:
+            continue
+        raw = row.approach
+        mapped = mapping.get(raw, raw)
+        token = _resolve_approach(raw, mapped, arm_list, tokens)
+        row.approach = token
+        if (raw, token) not in seen and raw != token:
+            seen.add((raw, token))
+            notes.append(f"approach {raw!r} resolved to arm {token!r}")
+    return notes
+
+
+def curated_turns(
+    document: Intersection, net, tokens: dict[str, str]
+) -> dict[str, set[str]]:
+    """The curated movements' turns per arm token (kept edges only)."""
+    available: dict[str, set[str]] = {token: set() for token in tokens.values()}
+    for movement in curated_movements(document, net):
+        token = tokens.get(movement.from_edge_id)
+        if token is not None:
+            available[token].add(movement.turn)
+    return available
+
+
 def _dry_run_flows(
     net,
     junction_id: str,
     rows,
     periods: list[dict],
-    approach_map: dict[str, str],
+    *,
+    approach_edges: dict[str, str],
+    movements,
 ) -> None:
     """Build every `complete` period's flows in a scratch dir; SUMO is not run.
 
     This is the only check that proves the CSV's approach labels (after the
-    user's mapping) exist at the project's junction. A scratch directory keeps
-    the upload from writing any run output (AGENTS.md §11).
+    user's mapping and the curated resolution) exist at the project's
+    intersection. A scratch directory keeps the upload from writing any run
+    output (AGENTS.md §11). The curated movements restrict exits, so an
+    excluded edge never receives a flow.
     """
     period_by_id = {period[0]: period for period in cfg.PERIODS}
     complete = [period for period in periods if period["status"] == "complete"]
@@ -327,7 +498,9 @@ def _dry_run_flows(
                 cfg.WARMUP_S,
                 cfg.EVAL_S,
                 Path(scratch) / f"{summary['id']}.rou.xml",
-                approach_map=approach_map,
+                approach_map={},
+                movements=movements,
+                approach_edges=approach_edges,
             )
 
 
@@ -377,22 +550,20 @@ def _process_upload(
 
     try:
         net = load_net(_net_path(project_id))
-        try:
-            labels = [
-                approach.label
-                for approach in junction_approaches(net, junction_id)
-            ]
-            # The movements the junction really has, so a T-junction's stem does
-            # not get a fabricated through turn (addendum T.1).
-            available_turns = turns_by_approach(net, junction_id)
-        except ValueError as exc:
-            # A diagonal arm: the strict Phase-1 label is the guard, not a bug.
-            # The viewer shows the arm unlabelled, but counts cannot be mapped
-            # onto it without a human decision (AGENTS.md §15).
-            return None, _invalid(f"{exc} — {MESSAGE_DIAGONAL_HINT}")
+        # Task C.2: the intersection's curation decides which arms demand can
+        # address and which movements exist. Excluded/internal edges never
+        # enter the expansion or the flows.
+        document = load_or_default(
+            intersection_path(project_dir), net, center_junctions=junction_id
+        )
+        arm_list, tokens = demand_arms(document, net)
+        resolution_notes = resolve_counts_approaches(
+            counts, document, net, approach_map
+        )
+        available_turns = curated_turns(document, net, tokens)
         expanded = expand_counts(
             counts,
-            labels,
+            [tokens[arm.edge_id] for arm in arm_list],
             turn_split=turn_split,
             assume_ph_mix=assume_ph_mix,
             counts_unit=counts_unit,
@@ -400,7 +571,16 @@ def _process_upload(
         )
         periods = _periods_of(counts)
         # 2. Label dry-run for every complete period (no SUMO, just validation).
-        _dry_run_flows(net, junction_id, expanded.rows, periods, approach_map)
+        _dry_run_flows(
+            net,
+            junction_id,
+            expanded.rows,
+            periods,
+            approach_edges={
+                tokens[arm.edge_id]: arm.edge_id for arm in arm_list
+            },
+            movements=curated_movements(document, net),
+        )
     except FlowBuildError as exc:
         return None, _invalid(exc.message)
     except ValueError as exc:
@@ -424,7 +604,7 @@ def _process_upload(
             }
             for assumption in expanded.assumptions
         ],
-        "notes": counts.notes,
+        "notes": list(counts.notes) + resolution_notes,
     }
     # Validate before persisting, so summary.json is always a contract body.
     summary = DemandSummary.model_validate(demand)

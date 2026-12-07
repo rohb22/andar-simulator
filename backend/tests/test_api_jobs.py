@@ -471,7 +471,9 @@ def test_job_time_expansion_keeps_the_t_junctions_movements(data_dir: Path) -> N
     assert uploaded.status_code == 200, uploaded.text
 
     net = load_net(projects_api._net_path(project["id"]))
-    counts, _, expanded = jobs_api._expanded_demand(project, net)
+    counts, _, expanded, _approach_edges, _movements = jobs_api._expanded_demand(
+        project, net
+    )
 
     # Without the movement map the stem would gain a through turn here, and the
     # optimize job's flow build would reject a demand the upload accepted.

@@ -36,6 +36,7 @@ from app.optimize.phases import (
     save_phases,
     validate_phases,
 )
+from app.sim.curation import intersection_path, load_or_default
 from app.sim.network import load_net
 
 router = APIRouter()
@@ -99,12 +100,25 @@ def _plan_path(project_id: str) -> Path:
     return phases_path(_project_dir(project_id))
 
 
-def _stored_or_default(net_path: Path, junction_id: str, path: Path) -> PhasePlan:
-    """Read the stored plan (or build the default) for an already-built network."""
+def _stored_or_default(
+    net_path: Path, junction_id: str, path: Path, project_dir: Path
+) -> PhasePlan:
+    """Read the stored plan (or build the default) for an already-built network.
+
+    The default derives from the stored intersection curation (Task C.2), so a
+    named/reordered/excluded arm shows up here exactly as the optimizer and the
+    demand path will see it. A stored plan is the human's own list, returned as
+    posted (its validation rules are unchanged).
+    """
     net = load_net(net_path)
     stored = load_phases(path)
     if stored is None:
-        return default_phases(net, junction_id)
+        document = load_or_default(
+            intersection_path(project_dir),
+            net,
+            center_junctions=junction_id,
+        )
+        return default_phases(net, junction_id, document=document)
     return plan_from_phases(net, junction_id, stored, source="stored")
 
 
@@ -152,7 +166,11 @@ async def get_phases(project_id: str):
     """The stored phase plan, or the per-approach default (docs/api.md)."""
     junction_id, net_path = _network_target(project_id)
     plan = await run_in_threadpool(
-        _stored_or_default, net_path, junction_id, _plan_path(project_id)
+        _stored_or_default,
+        net_path,
+        junction_id,
+        _plan_path(project_id),
+        _project_dir(project_id),
     )
     return _response(plan)
 
