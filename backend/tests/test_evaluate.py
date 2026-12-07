@@ -39,8 +39,10 @@ METRICS_BY_SEED = {
         "completed": 150,
         "teleports": 0,
         "collisions": 0,
-        # Nested per-approach data must NOT be averaged by metrics_mean.
+        # Nested per-approach data is averaged per key by `_nested_mean`, only
+        # over the seeds that report the key.
         "avg_delay_per_approach": {"N": 18.0, "E": 22.0},
+        "queue_per_approach": {"N": 4.0, "E": 6.0},
     },
     7: {
         "avg_delay_s": 40.0,
@@ -52,7 +54,30 @@ METRICS_BY_SEED = {
         "teleports": 0,
         "collisions": 0,
         "avg_delay_per_approach": {"N": 36.0, "E": 44.0},
+        # "W" exists on this seed only: its mean is this seed's own value, not
+        # a value diluted by a seed that never reported the approach.
+        "queue_per_approach": {"N": 8.0, "E": 12.0, "W": 30.0},
     },
+}
+
+# The full Metrics contract (docs/api.md), field for field. The plan's
+# `before`/`after` must carry exactly these keys.
+METRICS_KEYS = {
+    "avg_delay_s",
+    "avg_delay_per_approach",
+    "avg_queue_veh",
+    "max_queue_veh",
+    "queue_per_approach",
+    "throughput_vph",
+    "inserted",
+    "completed",
+    "teleports",
+    "collisions",
+    "warmup_s",
+    "eval_s",
+    "seeds",
+    "score",
+    "weights",
 }
 
 
@@ -176,12 +201,31 @@ def test_evaluate_across_seeds_reports_mean_and_sample_std() -> None:
     assert result["weights"] == WEIGHTS
     assert all(run["weights"] == WEIGHTS for run in result["runs"])
 
-    # Numeric scalars are averaged for the before/after report; nested
-    # per-approach dicts are left out (their keys can differ per seed).
+    # Numeric scalars are averaged for the before/after report (Task 2.13).
     assert result["metrics_mean"]["avg_delay_s"] == 30.0
     assert result["metrics_mean"]["avg_queue_veh"] == 7.5
     assert result["metrics_mean"]["throughput_vph"] == 850.0
-    assert "avg_delay_per_approach" not in result["metrics_mean"]
+
+    # The per-approach dicts are averaged key-wise, over the seeds that report
+    # the key: "W" only exists on seed 7, so it keeps that seed's own mean.
+    assert result["metrics_mean"]["avg_delay_per_approach"] == {
+        "N": 27.0,
+        "E": 33.0,
+    }
+    assert result["metrics_mean"]["queue_per_approach"] == {
+        "E": 9.0,
+        "N": 6.0,
+        "W": 30.0,
+    }
+
+    # ... and the mean dict is the FULL 15-field Metrics contract, so a plan's
+    # before/after can carry it unchanged (docs/api.md `Metrics`).
+    assert set(result["metrics_mean"]) == METRICS_KEYS
+    assert result["metrics_mean"]["warmup_s"] == config.WARMUP_S
+    assert result["metrics_mean"]["eval_s"] == config.EVAL_S
+    assert result["metrics_mean"]["seeds"] == [3, 7]
+    assert result["metrics_mean"]["score"] == result["score_mean"] == -5.0
+    assert result["metrics_mean"]["weights"] == WEIGHTS
 
 
 def test_cache_hit_skips_the_runner_and_keeps_weights() -> None:

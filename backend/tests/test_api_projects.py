@@ -1,9 +1,10 @@
 """Task 3.3: project create/list/detail, junction select and the Overpass guards.
 
-The network build is the only slow part; every test works from the committed
-fixture (`backend/tests/fixtures/crossing.osm.xml`), so **no Overpass call is
-made anywhere** — the live bbox route is verified manually once in Phase 5, as
-the task specifies.
+The network build is the only slow part; the tests work from fixtures — the
+committed `backend/tests/fixtures/crossing.osm.xml`, plus the inline
+two-intersection OSM written below for the junction-switch test — so **no
+Overpass call is made anywhere**: the live bbox route is verified manually once
+in Phase 5, as the task specifies.
 
 Isolation: `ANDAR_DATA_DIR` is pointed at pytest's ``tmp_path`` for every test.
 `app.api.projects.data_root()` reads the variable per call, so the SQLite file
@@ -21,6 +22,70 @@ from app.api import projects as projects_api
 from app.main import app
 
 FIXTURE_OSM = Path(__file__).resolve().parent / "fixtures" / "crossing.osm.xml"
+SIMPLE_COUNTS = (
+    Path(__file__).resolve().parent / "fixtures" / "demand_simple.csv"
+)
+
+# A two-intersection network written here (not committed) so the junction-switch
+# test can use two REAL junctions of one network. The committed crossing fixture
+# has a single intersection, so it cannot exercise the "different junction"
+# path without inventing an id. Both junctions below are four-arm crosses (the
+# simple-intersection expansion needs every L/T/R movement to exist), joined by
+# a short link road.
+TWO_JUNCTION_OSM = """<?xml version='1.0' encoding='utf-8'?>
+<osm version="0.6" generator="andar-fixture">
+  <node id="1" lat="14.40930" lon="121.04750" version="1" />
+  <node id="2" lat="14.40930" lon="121.04955" version="1" />
+  <node id="101" lat="14.40930" lon="121.04545" version="1" />
+  <node id="102" lat="14.40930" lon="121.05160" version="1" />
+  <node id="103" lat="14.41110" lon="121.04750" version="1" />
+  <node id="104" lat="14.40750" lon="121.04750" version="1" />
+  <node id="105" lat="14.41110" lon="121.04955" version="1" />
+  <node id="106" lat="14.40750" lon="121.04955" version="1" />
+  <way id="201" version="1">
+    <nd ref="101" />
+    <nd ref="1" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="West Arm" />
+  </way>
+  <way id="202" version="1">
+    <nd ref="102" />
+    <nd ref="2" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="East Arm" />
+  </way>
+  <way id="203" version="1">
+    <nd ref="103" />
+    <nd ref="1" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="North Arm" />
+  </way>
+  <way id="204" version="1">
+    <nd ref="104" />
+    <nd ref="1" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="South Arm" />
+  </way>
+  <way id="205" version="1">
+    <nd ref="1" />
+    <nd ref="2" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="Link Road" />
+  </way>
+  <way id="206" version="1">
+    <nd ref="105" />
+    <nd ref="2" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="North Arm" />
+  </way>
+  <way id="207" version="1">
+    <nd ref="106" />
+    <nd ref="2" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="South Arm" />
+  </way>
+</osm>
+"""
 
 client = TestClient(app)
 
@@ -47,6 +112,42 @@ def _create_from_fixture(name: str = "Fixture crossing") -> dict:
         )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def _create_from_osm_text(name: str, osm_text: str) -> dict:
+    """POST an inline OSM XML document and return the 201 body."""
+    response = client.post(
+        "/projects",
+        data={"name": name},
+        files={
+            "osm_file": (
+                "network.osm.xml",
+                osm_text.encode("utf-8"),
+                "application/xml",
+            )
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _upload_simple_counts(project_id: str):
+    """Upload the simple-intersection counts, which suit any junction's arms."""
+    return client.post(
+        f"/projects/{project_id}/demand",
+        files={
+            "csv_file": (
+                "demand_simple.csv",
+                SIMPLE_COUNTS.read_bytes(),
+                "text/csv",
+            )
+        },
+    )
+
+
+def _status(project_id: str) -> str:
+    """The project's stored status, read back through the API."""
+    return client.get(f"/projects/{project_id}").json()["project"]["status"]
 
 
 # --- Create -----------------------------------------------------------------
@@ -134,6 +235,8 @@ def test_select_junction_validates_against_the_built_network(data_dir: Path) -> 
     assert same.status_code == 200
     assert same.json()["project"]["junction_id"] == "1"
     assert same.json()["project"]["status"] == "network_ready"
+    # A no-op never claims demand was cleared (docs/api.md).
+    assert "note" not in same.json()
 
     # A node that exists but is a dead end is not an intersection: 400 listing
     # the ids the client may choose from.
@@ -155,6 +258,64 @@ def test_select_junction_validates_against_the_built_network(data_dir: Path) -> 
     empty = client.post(f"/projects/{created['id']}/junction", json={"junction_id": ""})
     assert empty.status_code == 400
     assert empty.json()["error"]["code"] == "VALIDATION"
+
+
+# --- Junction switch clears demand ------------------------------------------
+
+
+def test_switching_to_a_different_junction_clears_the_stored_demand(
+    data_dir: Path,
+) -> None:
+    """A different junction invalidates the demand; the same one does not.
+
+    The committed fixture is a single intersection, so this builds a real
+    two-intersection network (``TWO_JUNCTION_OSM``): ids ``"1"`` and ``"2"`` are
+    the junctions netconvert derived from it, not invented values.
+    """
+    created = _create_from_osm_text("Two crossings", TWO_JUNCTION_OSM)
+    project = created["project"]
+    ids = [candidate["id"] for candidate in created["junction_candidates"]]
+    assert ids[:2] == ["1", "2"]
+    assert project["junction_id"] == "1"
+
+    uploaded = _upload_simple_counts(project["id"])
+    assert uploaded.status_code == 200, uploaded.text
+    assert _status(project["id"]) == "demand_ready"
+    demand_dir = data_dir / "projects" / project["id"] / "demand"
+    for name in ("counts.csv", "counts.json", "upload_meta.json", "summary.json"):
+        assert (demand_dir / name).is_file(), name
+
+    switched = client.post(
+        f"/projects/{project['id']}/junction", json={"junction_id": "2"}
+    )
+    assert switched.status_code == 200, switched.text
+    body = switched.json()
+    assert body["note"] == (
+        "target junction changed — demand cleared; "
+        "re-upload counts for the new junction"
+    )
+    assert body["project"]["junction_id"] == "2"
+    assert body["project"]["status"] == "network_ready"
+    # Every demand artefact is gone, so nothing is read against the old
+    # junction's labels, and the demand endpoint reports no demand.
+    assert not any(
+        (demand_dir / name).exists()
+        for name in ("counts.csv", "counts.json", "upload_meta.json", "summary.json")
+    )
+    assert client.get(f"/projects/{project['id']}/demand").status_code == 404
+
+    # Re-upload for the new junction, then select the SAME junction: it is a
+    # no-op — the demand stays, the status stays, and no note is returned.
+    again = _upload_simple_counts(project["id"])
+    assert again.status_code == 200, again.text
+    noop = client.post(
+        f"/projects/{project['id']}/junction", json={"junction_id": "2"}
+    )
+    assert noop.status_code == 200
+    assert "note" not in noop.json()
+    assert noop.json()["project"]["status"] == "demand_ready"
+    assert (demand_dir / "summary.json").is_file()
+    assert client.get(f"/projects/{project['id']}/demand").status_code == 200
 
 
 # --- Duplicate names and the area guard -------------------------------------

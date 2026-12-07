@@ -13,7 +13,8 @@ mirror it. The FastAPI backend serves at the URL configured by the deployer
 
 ## Error envelope
 
-Every non-2xx response uses one shape (FastAPI exception handlers produce it):
+Every non-2xx response uses one shape (FastAPI exception handlers produce it),
+apart from the documented row-level exceptions below:
 
 ```json
 {
@@ -35,6 +36,11 @@ Every non-2xx response uses one shape (FastAPI exception handlers produce it):
 | 409 | `JOB_RUNNING` | Another job is already active for this project |
 | 500 | `SUMO_FAILED` | SUMO exited nonzero; `details` carries the stderr tail |
 | 503 | `INTERNAL` | Unexpected backend error |
+
+The documented exceptions are the row-level `valid`/`errors` 400 bodies of
+`POST /projects/{id}/network/edits` and of a CSV parse failure on
+`POST /projects/{id}/demand` (both below). Every other non-2xx response uses the
+envelope above.
 
 ## Core schemas (Pydantic v2 style)
 
@@ -95,6 +101,10 @@ class Metrics(BaseModel):
     warmup_s: int; eval_s: int; seeds: list[int]
     score: float
     weights: dict[str, float]                # {"w1": .., "w2": .., "w3": ..}
+    # Additive, backwards compatible, where a run produced them: `score_std`
+    # (sample std of the per-seed scores) and `counts` ({"N/T": vehicles},
+    # the simulated movement counts the GEH report was computed from).
+    # PlanOutput.before/after carry the 15 fields above (no score_std/counts).
 
 class GehPair(BaseModel):
     approach: str; turn: str; observed: float; simulated: float; geh: float
@@ -168,11 +178,20 @@ and returns it plus alternatives.
 
 `201` → `{"project": Project, "junction_candidates": [{"id": str, "label": str,
 "incoming_edges": int, "junction_type": str}]}`
-Errors: `400 OVERPASS_FAILED | AREA_TOO_LARGE`, `500 SUMO_FAILED`.
+Errors: `400 VALIDATION` (bad body, blank name, missing/non-OSM upload, or no
+junction with 2+ arms), `400 OVERPASS_FAILED | AREA_TOO_LARGE`,
+`500 SUMO_FAILED`.
 
 ### POST /projects/{id}/junction
-`{"junction_id": "..."}` → switch the target junction. `200` → Project.
-Rebuilds approach/turn mapping. Errors: `404`, `400 VALIDATION`.
+`{"junction_id": "..."}` → switch the target junction. `200` →
+`{"project": Project}`, plus `note` when the switch cleared demand (below).
+Switching to a **different** junction clears the stored demand (`counts.csv`,
+`counts.json`, `upload_meta.json`, `summary.json`), because the uploaded
+approach/turn labels belong to the old target junction; the project goes back to
+`status: "network_ready"` and the body carries
+`"note": "target junction changed — demand cleared; re-upload counts for the new junction"`.
+Switching to the junction already selected is a no-op: nothing is cleared and no
+`note` is returned. Errors: `404`, `400 VALIDATION`.
 
 ### GET /projects
 `200` → `{"projects": [Project]}`
@@ -206,10 +225,13 @@ Body: `{"ops": [EditOp]}` — the **full, complete** ops list (not a delta).
 Semantics: base plain-XML is regenerated from OSM, all ops applied in order, net
 rebuilt and validated. Sending `[]` resets to the OSM base.
 
-`200` → `{"project": Project, "network_version": int, "valid": true, "errors": []}`
+`200` → `{"project": Project, "network_version": int, "valid": true,
+"errors": [], "notes": []}`
 `400 VALIDATION` → `{"valid": false, "errors": [{"code": "EDIT_FAILED",
 "message": "edge 'x' does not exist", "details": [...]}]}` — previous valid
-network is kept; failed ops list is stored for review.
+network and the stored ops list are kept; the rejected body is returned and the
+rejected ops are not persisted. `notes` is additive: plain-language hints about
+an applied edit (e.g. a mirrored one-way edge).
 
 ### POST /projects/{id}/demand
 Multipart: `csv_file` (the counts CSV) + optional `approach_map`
@@ -234,7 +256,20 @@ them"). `time_end` may be `24:00`. Common header aliases (`vehicles`,
 `200` → `{"demand": DemandSummary}` — includes `format`, `assumptions`, and
 per-period status; `no_data` periods must be filled by the user: optimize
 refuses them (stop and ask).
-Errors: `400 VALIDATION` (with every CSV error listed), `404`.
+
+A CSV that fails to parse is `400` with the same `valid`/`errors` body style as
+the edits endpoint, **not** the shared envelope — the upload page renders one
+row per `CsvError`:
+
+```json
+{"valid": false,
+ "errors": [{"code": "CSV_BAD_COUNT", "row": 5, "message": "count must be >= 0"}]}
+```
+
+Its every other failure (unusable labels after mapping, a bad
+`turn_split`/`counts_unit` form field, a non-UTF-8 file) uses the shared
+envelope. Errors: `400 VALIDATION`, `404 NOT_FOUND`, `409 PRECONDITION` (no
+network built yet).
 
 ### GET /projects/{id}/demand
 `200` → `{"demand": DemandSummary, "approach_map": {...}}` · `404`
@@ -253,12 +288,13 @@ Preconditions: network + demand ready (`409 PRECONDITION` otherwise).
 ### POST /projects/{id}/optimize
 Body: `{"periods": ["am_peak", "pm_peak"], "seeds": 3, "cycle_s": 180,
 "period_cycles": {"am_peak": 180, "night": 120}}` — all optional.
-Defaults: all periods with status `complete`; `seeds` = config default
-(max 5); cycle chosen by Webster unless set. `cycle_s` fixes the cycle for
-every period in the request; `period_cycles` overrides per period — the
-ANDAR field workflow (the operator sets the cycle, e.g. 180 s, and the
-optimizer splits it across the two phases by demand; results carry
-`plan.cycle_source = "operator"`). Bounds still apply
+Defaults: **every period in the stored demand summary** — `no_data` periods are
+skipped and listed in `result.skipped_periods`, never simulated with invented
+demand; `seeds` = config default (max 5); cycle chosen by Webster unless set.
+`cycle_s` fixes the cycle for every period in the request; `period_cycles`
+overrides per period — the ANDAR field workflow (the operator sets the cycle,
+e.g. 180 s, and the optimizer splits it across the two phases by demand;
+results carry `plan.cycle_source = "operator"`). Bounds still apply
 (`MIN_CYCLE_S..MAX_CYCLE_S`).
 
 `202` → Job. `result` on done:

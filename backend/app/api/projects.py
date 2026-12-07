@@ -59,6 +59,16 @@ RAW_OSM_REL = Path("osm") / "raw.osm.xml"
 NET_DIR_REL = Path("net")
 NET_FILE_NAME = "net.net.xml"
 
+# Files under `<project>/demand/` written by the demand upload (Task 3.6). The
+# approach/turn labels inside them belong to the target junction, so a junction
+# switch cannot keep them.
+DEMAND_ARTEFACTS = ("counts.csv", "counts.json", "upload_meta.json", "summary.json")
+
+# Response note when a junction switch invalidated the stored demand.
+NOTE_JUNCTION_CHANGED = (
+    "target junction changed — demand cleared; re-upload counts for the new junction"
+)
+
 
 # --- Schemas (docs/api.md "Core schemas") -----------------------------------
 
@@ -132,6 +142,18 @@ class ProjectResponse(BaseModel):
     project: Project
 
 
+class ProjectSwitched(BaseModel):
+    """`200` body of `POST /projects/{id}/junction` (docs/api.md).
+
+    ``note`` is present only when the switch changed the junction and therefore
+    cleared the stored demand; a switch to the already-selected junction is a
+    no-op and returns no note.
+    """
+
+    project: Project
+    note: str | None = None
+
+
 class ProjectList(BaseModel):
     """`GET /projects` response."""
 
@@ -160,6 +182,24 @@ def _project_dir(project_id: str) -> Path:
 def _net_path(project_id: str) -> Path:
     """The built `.net.xml` of one project (may not exist yet)."""
     return _project_dir(project_id) / NET_DIR_REL / NET_FILE_NAME
+
+
+def _clear_demand(project_id: str) -> list[str]:
+    """Delete the stored demand files; return the names actually removed.
+
+    The uploaded counts are expanded against the *selected* junction's
+    approach/turn labels, so they cannot survive a switch to another junction.
+    Missing files are not an error: a project with no upload simply has nothing
+    to clear. The project row's status is reset by the caller.
+    """
+    demand_dir = _project_dir(project_id) / "demand"
+    removed: list[str] = []
+    for name in DEMAND_ARTEFACTS:
+        path = demand_dir / name
+        if path.is_file():
+            path.unlink()
+            removed.append(name)
+    return removed
 
 
 # --- Error helpers ----------------------------------------------------------
@@ -423,11 +463,18 @@ async def create_project(request: Request):
 
 @router.post(
     "/projects/{project_id}/junction",
-    response_model=ProjectResponse,
+    response_model=ProjectSwitched,
+    response_model_exclude_none=True,
     tags=["projects"],
 )
 async def select_junction(project_id: str, body: JunctionSelectBody):
-    """Point the project at another junction of its already-built network."""
+    """Point the project at another junction of its already-built network.
+
+    A switch to a different junction invalidates the stored demand (its
+    approach/turn labels are the old junction's), so the demand files are
+    deleted, the project goes back to ``network_ready`` and the response says
+    why. Selecting the junction that is already the target is a no-op.
+    """
     project = db.get_project(project_id, _db_path())
     if project is None:
         return _not_found(project_id)
@@ -447,10 +494,21 @@ async def select_junction(project_id: str, body: JunctionSelectBody):
             ["valid junction ids: " + (", ".join(valid_ids) or "(none)")],
         )
 
-    updated = db.update_project(project_id, _db_path(), junction_id=body.junction_id)
-    if updated is None:
+    if body.junction_id == project.get("junction_id"):
+        # Same target: the stored demand already belongs to it, so nothing is
+        # rebuilt, cleared or annotated.
+        return {"project": project}
+
+    updated = db.update_project(
+        project_id,
+        _db_path(),
+        junction_id=body.junction_id,
+        status="network_ready",
+    )
+    if updated is None:  # cannot happen: the row was read moments ago
         return _not_found(project_id)
-    return ProjectResponse.model_validate({"project": updated})
+    _clear_demand(project_id)
+    return {"project": updated, "note": NOTE_JUNCTION_CHANGED}
 
 
 @router.get("/projects", response_model=ProjectList, tags=["projects"])

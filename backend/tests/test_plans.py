@@ -75,18 +75,53 @@ CLASS_ALL_CAR = Assumption(
     editable=False,
 )
 
+# docs/api.md `Metrics`: the 15 fields a plan's before/after must carry.
+METRICS_KEYS = {
+    "avg_delay_s",
+    "avg_delay_per_approach",
+    "avg_queue_veh",
+    "max_queue_veh",
+    "queue_per_approach",
+    "throughput_vph",
+    "inserted",
+    "completed",
+    "teleports",
+    "collisions",
+    "warmup_s",
+    "eval_s",
+    "seeds",
+    "score",
+    "weights",
+}
+
 
 def _run(label: str, delay: float, queue: float, throughput: float) -> dict:
-    """The shape `evaluate_across_seeds` (Task 2.10) reports for one scenario."""
+    """The shape `evaluate_across_seeds` (Task 2.10) reports for one scenario.
+
+    ``metrics_mean`` is the full 15-field `Metrics` body: next to the scalar
+    means the aggregator carries the per-approach means and the run constants
+    (warm-up/evaluation windows, seeds, mean score, weights).
+    """
     return {
         "label": label,
         "seeds": [3, 7, 11],
         "scores": [0.0, 0.0, 0.0],
         "metrics_mean": {
             "avg_delay_s": delay,
+            "avg_delay_per_approach": {"E": delay + 2.0, "N": delay - 2.0},
             "avg_queue_veh": queue,
             "max_queue_veh": queue + 1.0,
+            "queue_per_approach": {"E": queue, "N": queue},
             "throughput_vph": throughput,
+            "inserted": 600,
+            "completed": 590,
+            "teleports": 0,
+            "collisions": 0,
+            "warmup_s": 300,
+            "eval_s": 1800,
+            "seeds": [3, 7, 11],
+            "score": 0.0,
+            "weights": dict(WEIGHTS),
         },
         "score_mean": 0.0,
         "score_std": 0.0,
@@ -281,6 +316,10 @@ def test_plans_payload_keys_match_the_api_plan_output_schema() -> None:
 
     assert plan["before"]["avg_delay_s"] == 38.0
     assert plan["after"]["avg_delay_s"] == 24.0
+    # Both sides of the comparison carry the FULL Metrics contract (15 fields),
+    # so a client can read before/after exactly like a /simulate metrics body.
+    assert set(plan["before"]) == METRICS_KEYS
+    assert set(plan["after"]) == METRICS_KEYS
     # after - before: 24 - 38 = -14, 4 - 6 = -2, 900 - 800 = +100.
     assert plan["improvement"] == {
         "delay_delta_s": -14.0,

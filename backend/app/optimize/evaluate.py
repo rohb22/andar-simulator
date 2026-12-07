@@ -309,8 +309,9 @@ def _metrics_mean(per_seed_metrics: list[dict]) -> dict:
 
     Convenience for the optimizer's before/after report (Task 2.13), which
     prints average delay, queue and throughput with the score ± std. Nested
-    dicts (per-approach breakdowns) are not averaged: their keys can differ per
-    seed, and averaging them would hide a missing approach.
+    dicts (per-approach breakdowns) are the job of `_nested_mean`: their keys
+    can differ per seed, so they need the "average only what a seed reported"
+    rule rather than plain key intersection.
     """
     if not per_seed_metrics:
         return {}
@@ -326,6 +327,58 @@ def _metrics_mean(per_seed_metrics: list[dict]) -> dict:
         ):
             means[name] = math.fsum(values) / len(values)
     return means
+
+
+def _nested_mean(per_seed_metrics: list[dict], name: str) -> dict[str, float]:
+    """Mean of one per-approach dict across the seeds that actually carry it.
+
+    Only seeds that report an approach contribute to its mean: a seed that does
+    not report it neither drags the value to zero nor hides the gap. An approach
+    absent from every seed is omitted, the same rule Task 1.8 applies to the
+    per-approach dicts themselves. The containing key is always present (empty
+    when no seed reported the breakdown), because docs/api.md `Metrics`
+    requires it.
+    """
+    values: dict[str, list[float]] = {}
+    for metrics in per_seed_metrics:
+        for approach, value in (metrics.get(name) or {}).items():
+            values.setdefault(approach, []).append(float(value))
+    return {
+        approach: math.fsum(entries) / len(entries)
+        for approach, entries in sorted(values.items())
+    }
+
+
+def _contract_metrics(
+    per_seed_metrics: list[dict],
+    seeds: list[int],
+    score_mean: float,
+    weights: dict,
+    warmup_s: float,
+    eval_s: float,
+) -> dict:
+    """The full 15-field `Metrics` body (docs/api.md) from the per-seed runs.
+
+    `_metrics_mean` contributes the scalar means; this adds the per-approach
+    means, the run constants (``warmup_s``, ``eval_s``), the seed list, the mean
+    ``score`` and the ``weights`` the score was computed with. The result is
+    what a plan's ``before``/``after`` carries, so it satisfies the same
+    contract as the `POST /simulate` metrics instead of a shorter summary.
+    """
+    metrics = _metrics_mean(per_seed_metrics)
+    metrics["avg_delay_per_approach"] = _nested_mean(
+        per_seed_metrics, "avg_delay_per_approach"
+    )
+    metrics["queue_per_approach"] = _nested_mean(
+        per_seed_metrics, "queue_per_approach"
+    )
+    # docs/api.md types these as int seconds; config windows are whole seconds.
+    metrics["warmup_s"] = int(warmup_s)
+    metrics["eval_s"] = int(eval_s)
+    metrics["seeds"] = list(seeds)
+    metrics["score"] = score_mean
+    metrics["weights"] = dict(weights)
+    return metrics
 
 
 def _sim_pairs_mean(per_seed_metrics: list[dict]) -> dict | None:
@@ -367,6 +420,9 @@ def evaluate_across_seeds(
 
     * ``runs`` — the per-seed `evaluate_plan` result dicts (metrics + score);
     * ``scores`` — per-seed scores, in `seeds` order;
+    * ``metrics_mean`` — the full docs/api.md `Metrics` body: scalar means plus
+      the per-approach means, ``warmup_s``, ``eval_s``, ``seeds``, ``score``
+      (= ``score_mean``) and ``weights`` (`_contract_metrics`);
     * ``score_mean`` / ``score_std`` — mean and SAMPLE standard deviation
       (``ddof=1``) of those scores, the "report the mean and variance" rule in
       AGENTS.md §7; lower is better;
@@ -396,14 +452,22 @@ def evaluate_across_seeds(
         for seed in seeds
     ]
     scores = [run["score"] for run in runs]
+    score_mean = math.fsum(scores) / len(scores)
 
     result = {
         "label": scenario.label,
         "seeds": seeds,
         "runs": runs,
         "scores": scores,
-        "metrics_mean": _metrics_mean([run["metrics"] for run in runs]),
-        "score_mean": math.fsum(scores) / len(scores),
+        "metrics_mean": _contract_metrics(
+            [run["metrics"] for run in runs],
+            seeds,
+            score_mean,
+            weights,
+            warmup_s,
+            eval_s,
+        ),
+        "score_mean": score_mean,
         "score_std": _sample_std(scores),
         "weights": dict(weights),
         "cache_hits": sum(1 for run in runs if run["cached"]),
