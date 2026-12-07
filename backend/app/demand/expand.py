@@ -19,6 +19,16 @@ What is inferred, in order:
 3. ``turn_split`` — neither simple format has turns, so every per-approach,
    per-bin count is split by ``config.ASSUMED_TURN_SPLIT`` (or the caller's
    override). Editable: the split is a guess the user may correct.
+   ``turn_split_adjusted`` — when the caller also passes ``available_turns``
+   (the movements the junction really has), an approach that lacks an assumed
+   turn keeps only the movements that exist and gets the missing share
+   redistributed proportionally. A T-junction's stem has no through turn, so
+   its 70% share must go to its left/right turns instead of fabricating a
+   movement the flow builder would refuse (addendum T.1). The requested,
+   uniform ``turn_split`` entry stays so the editable inputs keep working; the
+   adjusted entry carries the per-approach fractions actually used. Only
+   reported when a turn with a non-zero share is missing, so a network with all
+   three movements produces exactly the pre-T.1 assumption list.
 4. ``class_all_car`` / ``class_mix`` — classes are assumed too. The default is
    "everything is a car", because a PH mix would otherwise be invented silently
    (``config.ASSUME_PH_MIX_DEFAULT = False``). Opting in splits the counts with
@@ -53,6 +63,7 @@ ASSUMPTION_KINDS = (
     "turn_split",
     "approach_split",
     "counts_unit",
+    "turn_split_adjusted",
 )
 
 # Accepted ``counts_unit`` values: vehicles per bin, or vehicles per hour.
@@ -78,7 +89,9 @@ class Assumption:
     kind: str
     detail: str
     editable: bool
-    values: dict[str, float] | None = None
+    # A flat split/mix (``{"T": 0.7, ...}``) or, for ``turn_split_adjusted``,
+    # one fraction map per approach (``{"N": {"L": 0.5, "R": 0.5}}``).
+    values: dict[str, float] | dict[str, dict[str, float]] | None = None
 
 
 @dataclass
@@ -149,6 +162,7 @@ def expand_counts(
     turn_split: dict[str, float] | None = None,
     assume_ph_mix: bool | None = None,
     counts_unit: str = "vehicles",
+    available_turns: dict[str, set[str]] | None = None,
 ) -> ExpandedCounts:
     """Turn ``counts`` into full-format rows, labeling every inferred dimension.
 
@@ -160,6 +174,16 @@ def expand_counts(
     ``turn_split`` overrides ``config.ASSUMED_TURN_SPLIT`` for this call;
     ``assume_ph_mix`` overrides ``config.ASSUME_PH_MIX_DEFAULT``.
     ``counts_unit`` is ``"vehicles"`` (default) or ``"vph"``.
+
+    ``available_turns`` maps an approach label to the turn ids that exist there
+    (``turns_by_approach`` builds it from the network). ``None`` keeps the
+    uniform split on every approach — the pre-T.1 behavior exactly. When given,
+    each approach's requested split is restricted to those movements and
+    renormalised with `largest_remainder`, so the approach's total is preserved
+    and no movement the network lacks is invented. An approach missing from the
+    mapping (or listed with all three turns) is left unrestricted. Full-format
+    data needs no inference, so ``available_turns`` is ignored there, exactly
+    like ``turn_split``.
     """
     if not counts.ok:
         raise ValueError("counts failed validation; fix the upload before expanding")
@@ -176,6 +200,9 @@ def expand_counts(
     split = dict(ASSUMED_TURN_SPLIT if turn_split is None else _check_turn_split(turn_split))
     if assume_ph_mix is None:
         assume_ph_mix = ASSUME_PH_MIX_DEFAULT
+    available = (
+        None if available_turns is None else _check_available_turns(available_turns)
+    )
 
     fmt = counts.format
     assumptions: list[Assumption] = []
@@ -235,6 +262,49 @@ def expand_counts(
         )
     )
 
+    # 4b. When the junction's real movements are known, drop the turns it does
+    # not have from each approach's split. The requested uniform split above
+    # stays editable; this entry reports what was actually used per approach.
+    movement_split: dict[str, dict[str, float]] = {}
+    for approach, _, _ in per_approach:
+        movement_split.setdefault(approach, split)
+    if available is not None:
+        adjusted: dict[str, dict[str, float]] = {}
+        clauses: list[str] = []
+        for approach, requested in movement_split.items():
+            existing = available.get(approach)
+            if existing is None or set(requested) <= existing:
+                continue
+            kept = {
+                turn: weight for turn, weight in requested.items() if turn in existing
+            }
+            if not kept:
+                raise ValueError(
+                    f"approach {approach!r} has no assumed movement in the network "
+                    f"(it has none of {', '.join(requested)}); fix the junction's "
+                    "turn permissions or choose another junction"
+                )
+            movement_split[approach] = kept
+            missing = [
+                turn
+                for turn in VALID_TURNS
+                if turn in requested and turn not in existing and requested[turn] > 0
+            ]
+            if not missing:
+                # The missing movement carried a zero share: nothing to move.
+                continue
+            adjusted[approach] = _normalised_split(kept)
+            clauses.append(_adjustment_clause(approach, missing, requested, kept))
+        if adjusted:
+            assumptions.append(
+                Assumption(
+                    "turn_split_adjusted",
+                    "; ".join(clauses),
+                    editable=False,
+                    values=adjusted,
+                )
+            )
+
     # 5. Neither simple format has a class breakdown.
     if assume_ph_mix:
         mix = dict(PH_MIX_GUESS)
@@ -259,7 +329,9 @@ def expand_counts(
 
     expanded: list[CountsRow] = []
     for approach, source, count in per_approach:
-        for turn, turn_count in largest_remainder(count, split).items():
+        for turn, turn_count in largest_remainder(
+            count, movement_split.get(approach, split)
+        ).items():
             if turn_count <= 0:
                 continue  # no demand on this movement; the total is unaffected
             if mix is not None:
@@ -324,6 +396,70 @@ def _check_turn_split(turn_split: dict[str, float]) -> dict[str, float]:
     if sum(turn_split.values()) <= 0:
         raise ValueError("turn_split weights must have a positive total")
     return turn_split
+
+
+def _check_available_turns(
+    available_turns: dict[str, set[str]],
+) -> dict[str, set[str]]:
+    """Validate the junction's movement map before it decides any split."""
+    cleaned: dict[str, set[str]] = {}
+    for approach, turns in available_turns.items():
+        label = (approach or "").strip()
+        if not label:
+            raise ValueError("available_turns contains an empty approach label")
+        owned = set(turns)
+        unknown = sorted(owned - set(VALID_TURNS))
+        if unknown:
+            raise ValueError(
+                f"available_turns for {label!r} names unknown turn(s) "
+                + ", ".join(repr(turn) for turn in unknown)
+                + "; valid turns are L, T, R"
+            )
+        cleaned[label] = owned
+    return cleaned
+
+
+def _normalised_split(split: dict[str, float]) -> dict[str, float]:
+    """The fractions of `split` across its own keys (exact, then float)."""
+    total = sum((Fraction(str(weight)) for weight in split.values()), Fraction(0))
+    if total <= 0:
+        raise ValueError(f"cannot normalise a zero-weight turn split: {split}")
+    return {
+        turn: float(Fraction(str(weight)) / total) for turn, weight in split.items()
+    }
+
+
+def _percent(share: Fraction, total: Fraction) -> str:
+    """A compact percentage (``70%``), exact until the final float."""
+    return f"{float(share * 100 / total):g}%"
+
+
+def _turn_list(split: dict[str, float]) -> str:
+    """The split's turns in canonical L/T/R order, joined ``L/T``."""
+    return "/".join(turn for turn in VALID_TURNS if turn in split)
+
+
+def _adjustment_clause(
+    approach: str,
+    missing: list[str],
+    requested: dict[str, float],
+    kept: dict[str, float],
+) -> str:
+    """One plain sentence: which movement is missing and where its share went.
+
+    Percentages are shares of the *requested* split, so the default split still
+    reads "70%" here instead of the renormalised fraction. ``missing`` is
+    already in canonical L/T/R order and carries a positive share.
+    """
+    total = sum((Fraction(str(weight)) for weight in requested.values()), Fraction(0))
+    removed = sum((Fraction(str(requested[turn])) for turn in missing), Fraction(0))
+    movements = "/".join(missing)
+    noun = "movement" if len(missing) == 1 else "movements"
+    pronoun = "its" if len(missing) == 1 else "their"
+    return (
+        f"{approach} has no {movements} {noun} — {pronoun} "
+        f"{_percent(removed, total)} share redistributed across {_turn_list(kept)}"
+    )
 
 
 def _check_approaches(available_approaches: list[str]) -> list[str]:

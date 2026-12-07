@@ -10,7 +10,7 @@
  * filled with invented demand — the chip says so in words.
  */
 
-import type { DemandFormat, PeriodSummary } from '../api/types'
+import type { AssumptionValue, DemandFormat, PeriodSummary } from '../api/types'
 
 /** The three CSV turn ids, in the contract's canonical order. */
 export type TurnKey = 'T' | 'R' | 'L'
@@ -120,7 +120,7 @@ export function normalizeTurnSplit(
  * assumed default, which the panel labels.
  */
 export function splitFromValues(
-  values: Record<string, number | string> | null,
+  values: Record<string, AssumptionValue> | null,
 ): TurnSplit {
   if (values === null) return { ...DEFAULT_TURN_SPLIT }
   const read = (key: TurnKey): number => {
@@ -293,4 +293,13 @@ export function mentionsApproachLabels(text: string): boolean {
     lower.includes('approach map') ||
     lower.includes('valid (approach/turn) pairs')
   )
+}
+
+/**
+ * One assumption value as display text. A movement map (the per-approach values
+ * of `turn_split_adjusted`) prints as JSON; a plain fraction or unit prints as
+ * itself. Rendering only — the backend's numbers are never recomputed here.
+ */
+export function assumptionValueText(value: AssumptionValue): string {
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
 }

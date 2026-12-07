@@ -71,7 +71,7 @@ from app.optimize.optimizer import (
 )
 from app.optimize.baseline import before_scenario
 from app.plans.generate import OBJECTIVE_TEXT, plans_payload
-from app.sim.network import junction_approaches, load_net
+from app.sim.network import junction_approaches, load_net, turns_by_approach
 from app.sim.vtypes import write_vtypes
 
 router = APIRouter()
@@ -340,6 +340,9 @@ def _expanded_demand(project: dict, net) -> tuple[object, dict, object]:
         turn_split=meta.get("turn_split"),
         assume_ph_mix=meta.get("assume_ph_mix"),
         counts_unit=meta.get("counts_unit") or "vehicles",
+        # Same movement map the upload used, from the same network: a T's stem
+        # must not gain a through turn at job time either (addendum T.1).
+        available_turns=turns_by_approach(net, project["junction_id"]),
     )
     return counts, meta, expanded
 

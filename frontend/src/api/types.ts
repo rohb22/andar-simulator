@@ -210,6 +210,11 @@ export type AssumptionKind =
   | 'turn_split'
   | 'approach_split'
   | 'counts_unit'
+  /** Restriction of `turn_split` to the movements a junction really has (T.1). */
+  | 'turn_split_adjusted'
+
+/** One `Assumption.values` entry: a number/string, or a movement map (T.1). */
+export type AssumptionValue = number | string | Record<string, number>
 
 /** Every inferred demand dimension; rendered (labeled "assumed") in the UI. */
 export interface Assumption {
@@ -218,8 +223,11 @@ export interface Assumption {
   detail: string
   /** True when the UI lets the user change it and resubmit the upload. */
   editable: boolean
-  /** e.g. `{"T": 0.70, "R": 0.15, "L": 0.15}` */
-  values: Record<string, number | string> | null
+  /**
+   * e.g. `{"T": 0.70, "R": 0.15, "L": 0.15}`; `turn_split_adjusted` carries one
+   * movement map per approach, e.g. `{"N": {"L": 0.5, "R": 0.5}}`.
+   */
+  values: Record<string, AssumptionValue> | null
 }
 
 export type DemandFormat = 'full' | 'simple_approach' | 'simple_intersection'

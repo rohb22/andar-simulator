@@ -28,6 +28,7 @@ import {
   type DemoProject,
 } from '../api/demo'
 import type { Assumption, DemandSummary, PlanOutput } from '../api/types'
+import { assumptionValueText } from '../lib/demandView'
 import NetworkMap from '../components/NetworkMap'
 import ResultsView from '../components/ResultsView'
 import { useDemoMode } from '../demo/DemoProvider'
@@ -430,7 +431,7 @@ function DemoNetworkTab({ demo }: { demo: DemoProject }) {
 function assumptionValuesLine(assumption: Assumption) {
   if (assumption.values === null) return null
   const values = Object.entries(assumption.values)
-    .map(([key, value]) => `${key}=${String(value)}`)
+    .map(([key, value]) => `${key}=${assumptionValueText(value)}`)
     .join(' · ')
   return (
     <p className="muted">

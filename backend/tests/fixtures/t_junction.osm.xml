@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='utf-8'?>
+<osm version="0.6" generator="andar-fixture">
+  <node id="1" lat="14.40930" lon="121.04750" version="1" />
+  <node id="101" lat="14.41110" lon="121.04750" version="1" />
+  <node id="102" lat="14.40930" lon="121.04955" version="1" />
+  <node id="103" lat="14.40930" lon="121.04545" version="1" />
+  <way id="201" version="1">
+    <nd ref="101" />
+    <nd ref="1" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="North Arm" />
+  </way>
+  <way id="202" version="1">
+    <nd ref="102" />
+    <nd ref="1" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="East Arm" />
+  </way>
+  <way id="203" version="1">
+    <nd ref="103" />
+    <nd ref="1" />
+    <tag k="highway" v="residential" />
+    <tag k="name" v="West Arm" />
+  </way>
+</osm>

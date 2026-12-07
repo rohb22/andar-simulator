@@ -53,7 +53,7 @@ from app.optimize.optimizer import (  # noqa: E402
     result_for_json,
 )
 from app.sim.build_net import SumoError, build_from_osm  # noqa: E402
-from app.sim.network import junction_approaches, load_net  # noqa: E402
+from app.sim.network import junction_approaches, load_net, turns_by_approach  # noqa: E402
 from app.sim.run import SimRunError  # noqa: E402
 from run_headless import pick_junction  # noqa: E402
 
@@ -204,6 +204,7 @@ def run(args: argparse.Namespace) -> int:
         counts,
         approaches,
         assume_ph_mix=True if args.ph_mix else None,
+        available_turns=turns_by_approach(net, junction_id),
     )
     _log(
         f"demand: {counts.format}, {len(counts.rows)} uploaded row(s) -> "

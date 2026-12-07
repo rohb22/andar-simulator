@@ -19,6 +19,12 @@ from app.demand.expand import expand_counts, largest_remainder
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 APPROACHES = ["N", "S", "E", "W"]
 
+# The movements that actually exist at the T fixture's junction (`"1"` in
+# `t_junction.osm.xml`, a priority junction): the north stem has no through
+# turn, the east approach has no left turn, the west approach has no right turn.
+T_APPROACHES = ["N", "E", "W"]
+T_TURNS = {"N": {"L", "R"}, "E": {"T", "R"}, "W": {"T", "L"}}
+
 FULL_HEADER = (
     "intersection_id,approach,turn,time_start,time_end,vehicle_class,count\n"
 )
@@ -154,6 +160,108 @@ def test_approach_fixture_expands_with_sum_preserved():
         for row in expanded.rows
         if row.time_start_s == T_07 and row.approach == "N"
     } == {("T", 210), ("R", 45), ("L", 45)}
+
+
+# ---------------------------------------------------------------------------
+# T-junction movements (addendum T.1): split only across existing movements
+# ---------------------------------------------------------------------------
+
+
+def test_t_junction_splits_only_across_existing_movements():
+    # One 300-vehicle bin on each of the T's three approaches.
+    counts = parse_counts(
+        "time_start,time_end,approach,count\n"
+        "07:00,08:00,N,300\n"
+        "07:00,08:00,E,300\n"
+        "07:00,08:00,W,300\n"
+    )
+    expanded = expand_counts(counts, T_APPROACHES, available_turns=T_TURNS)
+
+    # Hand math, requested 70/15/15 restricted to the movements that exist:
+    #   N (stem, no through): {L: 0.15, R: 0.15} -> equal -> 300 = 150 L + 150 R
+    #   E (no left):          {T: 0.70, R: 0.15} -> 0.70/0.85 and 0.15/0.85
+    #                         300*0.70/0.85 = 247.0588 -> 247, 300*0.15/0.85 =
+    #                         52.9412 -> 52, leftover 1 to R (larger remainder)
+    #                         => 247 T + 53 R
+    #   W (no right): symmetric to E => 247 T + 53 L
+    assert sorted((row.approach, row.turn, row.count) for row in expanded.rows) == [
+        ("E", "R", 53),
+        ("E", "T", 247),
+        ("N", "L", 150),
+        ("N", "R", 150),
+        ("W", "L", 53),
+        ("W", "T", 247),
+    ]
+    assert sum(row.count for row in expanded.rows) == 900  # totals preserved
+
+    # No fabricated movement: the stem has no T rows, E no L, W no R.
+    assert {row.turn for row in expanded.rows if row.approach == "N"} == {"L", "R"}
+    assert {row.turn for row in expanded.rows if row.approach == "E"} == {"T", "R"}
+    assert {row.turn for row in expanded.rows if row.approach == "W"} == {"T", "L"}
+
+    # The requested uniform split stays (the demand page's editable inputs use
+    # it) and the restriction is reported next to it.
+    assert [a.kind for a in expanded.assumptions] == [
+        "turn_split",
+        "turn_split_adjusted",
+        "class_all_car",
+    ]
+    uniform, adjusted = expanded.assumptions[:2]
+    assert uniform.values == ASSUMED_TURN_SPLIT
+    assert uniform.editable is True
+    assert adjusted.editable is False  # geometry, not a user choice
+    assert adjusted.values is not None
+    assert adjusted.values["N"] == {"L": 0.5, "R": 0.5}
+    assert adjusted.values["E"]["T"] == pytest.approx(0.70 / 0.85)
+    assert adjusted.values["E"]["R"] == pytest.approx(0.15 / 0.85)
+    assert adjusted.values["W"]["T"] == pytest.approx(0.70 / 0.85)
+    assert adjusted.values["W"]["L"] == pytest.approx(0.15 / 0.85)
+
+    # The detail names the missing movement and the share that moved, in plain
+    # language (percent of the *requested* split, not the renormalised one).
+    assert (
+        "N has no T movement — its 70% share redistributed across L/R"
+        in adjusted.detail
+    )
+    assert (
+        "E has no L movement — its 15% share redistributed across T/R"
+        in adjusted.detail
+    )
+
+
+def test_four_arm_junction_is_unchanged_by_available_turns():
+    # The same network-complete map on the 4-arm fixture: every approach has all
+    # three movements, so today's assumption list and numbers must not change.
+    counts = parse_counts_file(FIXTURES / "demand_simple.csv")
+    all_turns = {label: {"L", "T", "R"} for label in APPROACHES}
+
+    expanded = expand_counts(counts, APPROACHES, available_turns=all_turns)
+    unconstrained = expand_counts(counts, APPROACHES)
+
+    assert [a.kind for a in expanded.assumptions] == [
+        "approach_split",
+        "turn_split",
+        "class_all_car",
+    ]
+    assert expanded.assumptions == unconstrained.assumptions
+    assert expanded.rows == unconstrained.rows
+    assert sum(row.count for row in expanded.rows) == 1740
+
+
+def test_missing_movement_with_zero_share_needs_no_adjustment():
+    # The split itself says all vehicles go through, and the approach has that
+    # through movement: nothing was moved, so no adjustment is claimed.
+    counts = parse_counts("time_start,time_end,approach,count\n07:00,08:00,N,100\n")
+
+    expanded = expand_counts(
+        counts,
+        ["N"],
+        turn_split={"T": 1.0, "R": 0.0, "L": 0.0},
+        available_turns={"N": {"T"}},
+    )
+
+    assert [a.kind for a in expanded.assumptions] == ["turn_split", "class_all_car"]
+    assert {(row.turn, row.count) for row in expanded.rows} == {("T", 100)}
 
 
 # ---------------------------------------------------------------------------
@@ -297,3 +405,13 @@ def test_invalid_inputs_are_rejected():
         expand_counts(good, APPROACHES, turn_split={"T": 1.0, "U": 0.0})
     with pytest.raises(ValueError, match="non-negative"):
         expand_counts(good, APPROACHES, turn_split={"T": -0.5, "L": 1.5})
+
+    # The movement map is validated too: an unknown turn id is a caller bug,
+    # and an approach with none of the assumed movements is a network problem
+    # the split cannot paper over (addendum T.1).
+    with pytest.raises(ValueError, match="unknown turn"):
+        expand_counts(good, APPROACHES, available_turns={"N": {"U"}})
+    with pytest.raises(ValueError, match="empty approach label"):
+        expand_counts(good, APPROACHES, available_turns={" ": {"T"}})
+    with pytest.raises(ValueError, match="has no assumed movement"):
+        expand_counts(good, ["N"], available_turns={"N": set()})

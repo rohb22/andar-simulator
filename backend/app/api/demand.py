@@ -11,7 +11,9 @@ re-implementing any of their logic:
   upload therefore survives a rejected one).
 * `app.demand.expand.expand_counts` — fills the dimensions simple counts do not
   have (turn split, class mix / all-cars, approach split, unit), labeling every
-  inference in `demand.assumptions` (AGENTS.md §7: never silent defaults).
+  inference in `demand.assumptions` (AGENTS.md §7: never silent defaults). The
+  turn split is restricted to the movements the junction really has, so a
+  T-junction's stem never gains a through turn (addendum T.1).
 * `app.demand.flows.build_period_flows` — the label dry-run: before the upload
   is declared usable, every `complete` period is converted to flows in a
   scratch directory. This is validation only (no SUMO), and it turns a CSV
@@ -74,7 +76,7 @@ from app.demand.store import (
     save_counts,
 )
 from app.models.errors import CODE_NOT_FOUND, CODE_VALIDATION, error_response
-from app.sim.network import junction_approaches, load_net
+from app.sim.network import junction_approaches, load_net, turns_by_approach
 
 router = APIRouter()
 
@@ -128,7 +130,12 @@ class AssumptionOut(BaseModel):
     """One dimension inferred by the expansion step (Task 2.3)."""
 
     kind: Literal[
-        "class_all_car", "class_mix", "turn_split", "approach_split", "counts_unit"
+        "class_all_car",
+        "class_mix",
+        "turn_split",
+        "approach_split",
+        "counts_unit",
+        "turn_split_adjusted",
     ]
     detail: str
     editable: bool
@@ -375,6 +382,9 @@ def _process_upload(
                 approach.label
                 for approach in junction_approaches(net, junction_id)
             ]
+            # The movements the junction really has, so a T-junction's stem does
+            # not get a fabricated through turn (addendum T.1).
+            available_turns = turns_by_approach(net, junction_id)
         except ValueError as exc:
             # A diagonal arm: the strict Phase-1 label is the guard, not a bug.
             # The viewer shows the arm unlabelled, but counts cannot be mapped
@@ -386,6 +396,7 @@ def _process_upload(
             turn_split=turn_split,
             assume_ph_mix=assume_ph_mix,
             counts_unit=counts_unit,
+            available_turns=available_turns,
         )
         periods = _periods_of(counts)
         # 2. Label dry-run for every complete period (no SUMO, just validation).

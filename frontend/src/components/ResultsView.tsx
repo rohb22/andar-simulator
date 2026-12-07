@@ -32,6 +32,7 @@ import type {
   PlanOutput,
   SimulateResult,
 } from '../api/types'
+import { assumptionValueText } from '../lib/demandView'
 import {
   barData,
   candidateRows,
@@ -264,7 +265,7 @@ function AssumptionsList({ period }: { period: PlanOutput }) {
                   values used:{' '}
                   <code>
                     {Object.entries(assumption.values)
-                      .map(([key, value]) => `${key}=${String(value)}`)
+                      .map(([key, value]) => `${key}=${assumptionValueText(value)}`)
                       .join(' · ')}
                   </code>
                 </p>

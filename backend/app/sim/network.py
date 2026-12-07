@@ -298,3 +298,26 @@ def turn_pairs(net: sumolib.net.Net, junction_id: str) -> list[TurnPair]:
             p.to_edge_id,
         ),
     )
+
+
+def turns_by_approach(net: sumolib.net.Net, junction_id: str) -> dict[str, set[str]]:
+    """The movements that actually exist at `junction_id`, keyed by approach label.
+
+    This is the input the demand expander needs to stop assuming a through turn
+    where the network has none (a T-junction's stem, addendum T.1). The key is
+    the label `junction_approaches` returns — including its ``[edge_id]`` suffix
+    for duplicate labels — because that is what demand rows carry. Approaches
+    are matched to their movements through the edge id, never the raw label, so
+    duplicates stay distinct.
+
+    Raises `ValueError` when `junction_approaches` refuses the junction (a
+    diagonal arm): the same human decision blocks both the split and the counts.
+    """
+    approaches = junction_approaches(net, junction_id)
+    label_by_edge = {approach.edge_id: approach.label for approach in approaches}
+    available: dict[str, set[str]] = {}
+    for pair in turn_pairs(net, junction_id):
+        label = label_by_edge.get(pair.from_edge_id)
+        if label is not None:
+            available.setdefault(label, set()).add(pair.turn)
+    return available

@@ -29,11 +29,14 @@ from app.api import jobs as jobs_api
 from app.api import projects as projects_api
 from app.jobs import runner as job_runner
 from app.main import app
+from app.sim.network import load_net
 from app.sim.run import SimRunError
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
 FIXTURE_OSM = FIXTURE_DIR / "crossing.osm.xml"
 COUNTS_FULL = FIXTURE_DIR / "counts_full.csv"
+T_JUNCTION_OSM = FIXTURE_DIR / "t_junction.osm.xml"
+SIMPLE_INTERSECTION = FIXTURE_DIR / "demand_simple.csv"
 
 client = TestClient(app)
 
@@ -431,6 +434,41 @@ def test_optimize_default_periods_skip_the_no_data_ones(
     # seeds, validation), which is what Task 3.8 replays.
     assert stored["raw"][0]["cache_hits"] == 42
     assert stored["raw"][0]["seeds"] == [3]
+
+
+# --- T-junction demand at job time (addendum T.1) ---------------------------
+
+
+def test_job_time_expansion_keeps_the_t_junctions_movements(data_dir: Path) -> None:
+    """The jobs re-expand the stored counts with the same movement restriction."""
+    with T_JUNCTION_OSM.open("rb") as handle:
+        created = client.post(
+            "/projects",
+            data={"name": "Fixture T-junction"},
+            files={"osm_file": ("t_junction.osm.xml", handle, "application/xml")},
+        )
+    assert created.status_code == 201, created.text
+    project = created.json()["project"]
+
+    uploaded = _upload(
+        project["id"], SIMPLE_INTERSECTION.read_text(encoding="utf-8")
+    )
+    assert uploaded.status_code == 200, uploaded.text
+
+    net = load_net(projects_api._net_path(project["id"]))
+    counts, _, expanded = jobs_api._expanded_demand(project, net)
+
+    # Without the movement map the stem would gain a through turn here, and the
+    # optimize job's flow build would reject a demand the upload accepted.
+    assert counts.format == "simple_intersection"
+    assert [item.kind for item in expanded.assumptions] == [
+        "approach_split",
+        "turn_split",
+        "turn_split_adjusted",
+        "class_all_car",
+    ]
+    assert not any(row.approach == "N" and row.turn == "T" for row in expanded.rows)
+    assert sum(row.count for row in expanded.rows) == 1740
 
 
 # --- Data-root isolation ----------------------------------------------------

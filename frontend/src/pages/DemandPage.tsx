@@ -32,6 +32,7 @@ import { ApiError, demandFormData, uploadDemand } from '../api/client'
 import { CSV_TEMPLATES, templateObjectUrl } from '../api/templates'
 import type {
   Assumption,
+  AssumptionValue,
   CsvError,
   DemandSummary,
   DemandUploadOptions,
@@ -39,6 +40,7 @@ import type {
 import ErrorNote from '../components/ErrorNote'
 import {
   APPROACH_TARGETS,
+  assumptionValueText,
   splitFromValues,
   coveredLabel,
   csvApproachLabels,
@@ -60,9 +62,9 @@ interface DemandPageProps {
 type CountsUnit = 'vehicles' | 'vph'
 
 /** `values` of one assumption as one readable line — raw, never converted. */
-function assumptionValues(values: Record<string, number | string>): string {
+function assumptionValues(values: Record<string, AssumptionValue>): string {
   return Object.entries(values)
-    .map(([key, value]) => `${key}=${String(value)}`)
+    .map(([key, value]) => `${key}=${assumptionValueText(value)}`)
     .join(' · ')
 }
 

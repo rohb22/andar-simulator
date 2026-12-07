@@ -302,6 +302,60 @@ def test_diagonal_arm_refuses_the_upload_with_the_plain_hint(
     assert client.get(f"/projects/{project['id']}/demand").status_code == 404
 
 
+# --- T-junctions (addendum T.1) ---------------------------------------------
+
+
+T_JUNCTION_OSM = FIXTURE_DIR / "t_junction.osm.xml"
+
+
+def test_t_junction_upload_succeeds_with_the_adjusted_split(data_dir: Path) -> None:
+    """The T fixture accepts simple counts and reports the restricted split."""
+    with T_JUNCTION_OSM.open("rb") as handle:
+        created = client.post(
+            "/projects",
+            data={"name": "Fixture T-junction"},
+            files={"osm_file": ("t_junction.osm.xml", handle, "application/xml")},
+        )
+    assert created.status_code == 201, created.text
+    project = created.json()["project"]
+    assert project["junction_id"] == "1"
+
+    # demand_simple.csv totals work here exactly as on a cross: 300 in the AM
+    # bin, split 100 per approach, then over the movements that exist. Before
+    # T.1 the stem's 70% through share made the flow dry-run reject the upload.
+    response = _upload_fixture(project["id"], SIMPLE_INTERSECTION)
+    assert response.status_code == 200, response.text
+
+    demand = response.json()["demand"]
+    assert demand["format"] == "simple_intersection"
+    kinds = [assumption["kind"] for assumption in demand["assumptions"]]
+    assert kinds == [
+        "approach_split",
+        "turn_split",
+        "turn_split_adjusted",
+        "class_all_car",
+    ]
+    adjusted = demand["assumptions"][2]
+    assert adjusted["editable"] is False
+    assert set(adjusted["values"]) == {"N", "E", "W"}
+    assert adjusted["values"]["N"] == {"L": 0.5, "R": 0.5}
+    assert "N has no T movement" in adjusted["detail"]
+    # The editable, uniform split is still there for the page's inputs.
+    assert demand["assumptions"][1]["values"] == {"T": 0.7, "R": 0.15, "L": 0.15}
+
+    # Demand totals are unchanged by the restriction (nothing created/destroyed).
+    periods = {period["id"]: period for period in demand["periods"]}
+    assert periods["am_peak"]["status"] == "complete"
+    assert periods["am_peak"]["total_vehicles"] == 600
+    assert periods["pm_peak"]["total_vehicles"] == 720
+    assert _status(project["id"]) == "demand_ready"
+
+    # GET echoes the same summary, adjusted assumption included.
+    stored = client.get(f"/projects/{project['id']}/demand")
+    assert stored.status_code == 200
+    assert stored.json()["demand"] == demand
+
+
 # --- Read-back --------------------------------------------------------------
 
 
