@@ -78,15 +78,25 @@ destructively: they are stored as a JSON list of operations, and every apply
 rebuilds from the untouched base + the ops list, then re-runs `netconvert` to
 validate. Rebuilding is therefore always reproducible (AGENTS §8).
 
-**Demand pipeline.** The user uploads one CSV (`intersection_id, approach, turn,
-time_start, time_end, vehicle_class, count`). It is validated strictly (missing
-columns, bad times, negative counts, overlapping bins, unknown classes, unknown
-turns) and stored as `counts.json`. Counts are never invented: a period with no
-data is `no_data` and the optimizer refuses to run for it (stop and ask). Flows
-are built per period as SUMO `<flow>` elements with an embedded two-edge route
-(approach edge → exit edge), so no router step is needed and every vehicle
-takes exactly the counted turn. Fixed seeds; every candidate is evaluated across
-several seeds; mean and variance are reported.
+**Demand pipeline.** The user uploads a counts CSV in one of two accepted
+shapes. The `full` format (AGENTS §7) carries per-approach, per-turn,
+per-class rows and is used whenever such data exists. The `simple` format —
+expected to be the realistic case for the ANDAR data — is just
+`time_start, time_end, count`, optionally with an `approach` column (counts
+per approach) and an informational `location` column. Both are validated
+strictly and stored as `counts.json`. For simple data, the missing dimensions
+are filled by a **labeled assumption engine** (`docs/assumptions.md` D9–D12):
+an assumed turn split (editable), an even split across approaches when there
+is no approach column, and either "all counted vehicles simulated as cars"
+(default) or an optional, clearly GUESS-labeled PH vehicle mix. Every
+inferred dimension lands in an `assumptions` list that the UI displays and
+the plan text repeats — never silent (AGENTS §7 "label them"). Counts are
+still never invented at the period level: a period with no data is `no_data`
+and the optimizer refuses to run for it (stop and ask). Flows are built per
+period from the (real or expanded) rows as SUMO `<flow>` elements with an
+embedded two-edge route (approach edge → exit edge), so no router step is
+needed and every vehicle takes exactly the counted turn. Fixed seeds; every
+candidate is evaluated across several seeds; mean and variance are reported.
 
 **Simulation.** `sumo` runs headless with the project net, the vehicle types
 file, the flows, and (for candidates) a `tlLogic` override file. Outputs:
@@ -97,10 +107,13 @@ and surfaced — never ignored (AGENTS §13). Each run covers a warm-up plus a
 capped evaluation window (default 5 + 30 simulated minutes) at the period's
 average rates, so compute stays inside free-tier limits (AGENTS §11).
 
-**Validation.** Simulated per-turn counts are compared to uploaded counts with
-the GEH statistic. Every plan carries its validation status; the UI shows
-"matches counts / does not match / no data" and never presents a non-matching
-result as trustworthy (AGENTS §10).
+**Validation.** Simulated counts are compared to the uploaded counts with the
+GEH statistic **at the data's own granularity**: per (approach, turn) for
+full data, per approach for simple per-approach data, intersection totals
+for the simplest data. (Per-turn GEH against assumed splits would only
+validate the assumption itself, so it is not pretended.) Every plan carries
+its validation status; the UI shows "matches counts / does not match / no
+data" and never presents a non-matching result as trustworthy (AGENTS §10).
 
 **Optimizer.** Per period: (1) a "before" run — existing OSM signal program if
 signalized, or the junction as-is (priority/unregulated) if not; (2) a Webster
@@ -144,6 +157,7 @@ used for network inspection only.
 | Use the installed native SUMO (`SUMO_HOME`); apt SUMO inside Docker | AGENTS §3 expects installed SUMO; avoids PATH issues via a small resolver module; no new Python-binary dependency |
 | File-based SUMO runs, no TraCI, no duarouter | Deterministic + cacheable + simpler; embedded routes make turns exact |
 | Two-phase scheme (NS / EW, permissive lefts) for optimization output | Matches the AGENTS §9 plan example; tractable for Webster; existing protected-left programs are simplified (documented, flagged in OPEN_QUESTIONS) |
+| Two CSV demand formats; simple totals are first-class; missing dimensions filled by labeled, editable assumptions | The realistic ANDAR data is simple counts (no turn/class breakdown); AGENTS §7 allows labeled defaults; the full format stays supported for richer data |
 | Edits = full ops list re-applied to untouched plain-XML base | AGENTS §8 reproducibility, trivially reviewable |
 | Evaluation window = warm-up 5 min + capped 30 min slice at period-average rates | AGENTS §11 compute cap; keeps free-tier feasible |
 | SQLite (stdlib) for projects/jobs/cache | AGENTS §3 storage choice; zero external DB |
@@ -176,7 +190,10 @@ Done when:
 validation, all from the CLI.
 
 Done when:
-- [ ] Strict CSV validator with all error cases unit-tested.
+- [ ] Strict CSV validator with all error cases unit-tested (both schemas).
+- [ ] Simple-format counts (time + total, optional approach) expand to full
+      rows through the labeled assumption engine; every inferred dimension
+      is reported and editable.
 - [ ] Periods (AM/midday/PM/night defaults) assigned; `no_data` periods are
       refused, not invented.
 - [ ] Webster two-phase timing computed and unit-tested against a hand-worked
@@ -231,7 +248,7 @@ Done when:
 | 3 | **vClass permissions silently break routing** (moped/custom classes banned by OSM-derived edge permissions) | Dedicated permission-check task (1.9) after import; automatic fallback remap (tricycle/ebike → passenger) that is *reported*, not silent; assumption documented |
 | 4 | **Free-hosting limits / optimizer runtime** | Warm-up + capped 30-min evaluation slice; candidate and seed caps in config; workers = min(CPU−1, cap); SQLite result cache; Oracle Always Free VM (4 OCPU) targeted, never tiny sleeping tiers; precomputed demo mode means the site never depends on a live backend |
 | 5 | **Overpass rate limits / network dependency** | OSM file upload is always a first-class path; Overpass calls are area-guarded (tiny bbox only) with retry/backoff; raw OSM cached per project |
-| 6 | **Demand data gaps or implausible counts** | `no_data` periods refuse to optimize (stop and ask); partial movement gaps become labeled `assumed_zero`; GEH gates trust in the UI |
+| 6 | **Demand data gaps or implausible counts** | `no_data` periods refuse to optimize (stop and ask); simple-format totals expand via the labeled, editable assumption engine (turn/class/approach splits); partial movement gaps become labeled `assumed_zero`; GEH at the data's granularity gates trust in the UI |
 | 7 | **Gridlock / teleports hiding as "results"** | Every run counts teleports/collisions; sanity checks in CLI + tests assert 0 on the fixture; results carry the warning counts |
 | 8 | **Weak-model execution mistakes** (this plan is executed by a cheaper model) | Tiny ordered tasks, exact files, exact commands, exact expected output, explicit do-NOT-touch lists, mandatory verify evidence, stop-and-ask rule (§1) |
 

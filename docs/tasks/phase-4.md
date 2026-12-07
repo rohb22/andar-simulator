@@ -80,18 +80,27 @@
 
 - **Files:** `frontend/src/pages/DemandPage.tsx`,
   `frontend/src/api/templates.ts`.
-- **Steps:** template CSV download link (the header + one example row);
-  file input → `POST /demand`; on `400 VALIDATION` render every `CsvError`
-  (row + code + message) in a table; on success show `DemandSummary`:
-  per-period status chips (`complete` green / `no_data` amber with "provide
-  data — the optimizer will not invent it"), classes present,
-  `assumed_zero` rows labeled **"assumed"** (AGENTS §7), and the
-  approach-mapping review step (if a 400 lists valid labels, show a mapping
-  form that resubmits with `approach_map`).
-- **Verify:** upload `demand_sample.csv` (AM complete), then `counts_full.csv`
-  (4 periods), then a broken CSV; screenshot the three states
+- **Steps:** two template CSV download links (full + simple, header and one
+  example row each); file input → `POST /demand`; on `400 VALIDATION`
+  render every `CsvError` (row + code + message) in a table; on success show
+  `DemandSummary`:
+  - a format badge (`full` / `simple per-approach` / `simple totals`);
+  - per-period status chips (`complete` green / `no_data` amber with
+    "provide data — the optimizer will not invent it");
+  - an **Assumptions applied** panel rendering every `demand.assumptions`
+    entry with its `detail` and `values`, each prefixed **"assumed"**; for
+    `editable: true` entries (turn split, PH mix) show inline controls
+    (percent inputs / a toggle) that resubmit the upload with `turn_split` /
+    `assume_ph_mix`;
+  - `assumed_zero` rows labeled **"assumed"** (AGENTS §7);
+  - the approach-mapping review step (if a 400 lists valid labels, show a
+    mapping form that resubmits with `approach_map`).
+- **Verify:** upload `counts_full.csv` (4 periods), then
+  `demand_simple_approach.csv` (assumptions panel visible with editable turn
+  split), then a broken CSV; screenshot the three states
   `docs/evidence/phase4-demand.png`.
-- **Expected:** errors verbatim from the API; no_data chips visible.
+- **Expected:** errors verbatim from the API; every inferred dimension
+  visible with an "assumed" label; GEH level is displayed in Results (4.6).
 - **Do NOT touch:** csv parser (backend).
 
 ### Task 4.6 — Run & results pages

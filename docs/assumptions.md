@@ -43,6 +43,11 @@ whenever an assumption changes (AGENTS §13). Statuses:
 | D5 | Fixed seeds [3, 7, 11]; every candidate scored across seeds; mean and variance reported. | [AGENTS] | §7 |
 | D6 | Vehicles insert at the start of the approach edge at rest (SUMO defaults). | [DECISION] | Standard model; simple; effect is symmetric across candidates |
 | D7 | Flows use explicit two-edge routes (approach → exit), so counts map 1:1 to simulated turns; no router is used. | [DECISION] | Determinism + cacheability |
+| D8 | The realistic ANDAR count data is SIMPLE (total vehicles per time bin, possibly per approach) with no turn/class breakdown; it is a first-class input. The full AGENTS §7 format stays supported. | [DECISION] | Stated by the human 2026-12-07; AGENTS §7 allows labeled defaults for missing dimensions |
+| D9 | Missing turn breakdown → assumed split T 70% / R 15% / L 15%, user-editable per upload, reported in results and plan text. | [GUESS] | Needed to route any vehicle at all; OPEN_QUESTIONS #16 |
+| D10 | Missing class breakdown → all counted vehicles simulated as `car` by default; optional PH mix toggle (car .40, motorcycle .35, jeepney .10, truck .03, tricycle .03, suv .05, bus .02, ebike .02) is OFF by default. | [GUESS] | Inventing a mix silently is worse; mix values pending citation |
+| D11 | No approach column → totals split evenly across the junction's approaches. | [GUESS] | Simplest neutral default; labeled in UI |
+| D12 | Simple counts are read as VEHICLES PER BIN (not an hourly rate). | [GUESS] | Pending confirmation of real units (OPEN_QUESTIONS #3) |
 
 ## Control and optimization
 
@@ -58,7 +63,7 @@ whenever an assumption changes (AGENTS §13). Statuses:
 | C8 | Delay metric: mean `timeLoss` over completed vehicles (warm-up excluded); per-approach delay via tripinfo↔vehroute join. | [DECISION] | Standard, unambiguous |
 | C9 | Throughput: completed vehicles scaled to veh/h over the eval window; inserted-vs-completed gap reported (gridlock indicator). | [DECISION] | §13 sanity checks |
 | C10 | Search: grid over cycle (Webster ±20 s, step 10) × split factor {0.8…1.2}, ≤ 40 candidates, Webster plan always included. | [DECISION] | §9 bounded search; cap per §11 |
-| C11 | GEH: per (approach, turn), observed totals rescaled to the eval window; ≥85% of pairs GEH<5 → "matches". | [DECISION] | §10 "most intervals" made concrete |
+| C11 | GEH at the data's own granularity: per (approach, turn) for `full` data; per approach for `simple_approach`; intersection totals for `simple_intersection`. Observed rescaled to the eval window; ≥85% of compared values GEH<5 → "matches". | [DECISION] | §10 "most intervals" made concrete; per-turn GEH against assumed splits would only validate the assumption |
 
 ## Network import
 

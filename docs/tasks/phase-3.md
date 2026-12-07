@@ -113,18 +113,27 @@
 
 - **Files:** `backend/app/api/demand.py`, `backend/tests/test_api_demand.py`.
 - **Steps:** `POST /projects/{id}/demand` (multipart `csv_file`, optional
-  `approach_map` JSON field) — run the strict parser; on errors return `400
-  VALIDATION` with every `CsvError`; on success `save_counts`, then
-  `period_summary` + a dry-run `build_period_flows` label check (approach
-  labels resolvable after mapping — if not, `400 VALIDATION` listing valid
-  labels). Set project status `demand_ready`. `GET /projects/{id}/demand`
-  returns the stored summary + `approach_map`.
-- **Verify:** pytest: upload `demand_sample.csv` → 200 with AM `complete` and
-  others `no_data`; upload a broken CSV (from Phase-2 test cases) → 400 with
-  the codes; upload with `approach_map {"NE":"N"}` after renaming labels in a
-  scratch CSV → 200.
-- **Expected:** `4+ passed`.
-- **Do NOT touch:** `csv_parse.py`.
+  `approach_map` JSON field, optional `turn_split` JSON field, optional
+  `assume_ph_mix` form field) — run the strict parser (both schemas,
+  `docs/api.md`); on errors return `400 VALIDATION` with every `CsvError`;
+  on success `save_counts`, then `expand_counts` (with the project's
+  approach labels from the net; forward `turn_split`/`assume_ph_mix`),
+  `period_summary`, and a dry-run `build_period_flows` label check
+  (approach labels resolvable after mapping — if not, `400 VALIDATION`
+  listing valid labels). The response's `demand.format` and
+  `demand.assumptions` come from the parse + expansion. Set project status
+  `demand_ready`. `GET /projects/{id}/demand` returns the stored summary +
+  `approach_map`.
+- **Verify:** pytest: upload `counts_full.csv` → 200 with 4 `complete`
+  periods, `format: "full"`, `assumptions: []`; upload
+  `demand_simple_approach.csv` → 200 with `format: "simple_approach"` and a
+  non-empty `assumptions` list (turn split + class entries); upload
+  `demand_simple.csv` → 200 including the `approach_split` assumption;
+  upload a broken CSV (Phase-2 test cases) → 400 with the codes; upload
+  with `approach_map {"NE":"N"}` after renaming labels in a scratch CSV →
+  200.
+- **Expected:** `6+ passed`.
+- **Do NOT touch:** `csv_parse.py`, `expand.py`.
 
 ### Task 3.7 — Jobs: simulate + optimize + polling
 

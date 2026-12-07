@@ -28,12 +28,17 @@ task will pick it up.
   change later if needed.
 - If unanswered: default used, [GUESS]-labeled.
 
-**#3 — The 2–3 real test intersections + their counts.**
-- Why: Phase 5 requires testing on real intersections with real count data;
-  fixtures alone can't validate realism. Also: who collected the counts, and
-  are they a typical day?
-- Recommended default: pick 2–3 Muntinlupa intersections near the ANDAR site,
-  15-minute or 1-hour bins over one full weekday each.
+**#3 — The 2–3 real test intersections + their counts (format now expected to be SIMPLE).**
+- Update (2026-12-07): the human reports the real counts are "as simple as
+  it gets" — a total vehicle count per time bin (possibly per lane/counter),
+  with no turn and no vehicle-class breakdown. The plan now treats that as
+  the primary input (`simple_intersection` / `simple_approach` schemas) and
+  fills the gaps with labeled, editable assumptions.
+- Still needed when you can: paste the actual CSV header + 2-3 rows, the
+  units (vehicles per bin vs. a rate), whether counts are cars-only or all
+  vehicles recorded as cars, and which 2-3 intersections they belong to.
+- Recommended default meanwhile: schemas as implemented; counts read as
+  vehicles-per-bin; all counted vehicles simulated as `car`.
 - If unanswered: Phase 5 runs on synthetic fixtures and the checklist marks
   real-intersection validation **pending data** (never faked).
 
@@ -119,6 +124,19 @@ task will pick it up.
 - Recommended default: not in v1 at all; revisit only after Phases 1–5 are
   done and the human asks.
 - If unanswered: excluded.
+
+**#16 — Simple-format defaults: turn split and PH vehicle mix.**
+- Why: with totals-only data, the recommended greens depend on the assumed
+  turn split, and capacity depends on whether slow vehicles are represented.
+  These are the two most result-changing assumptions in the whole tool.
+- Recommended default: turn split T 70 / R 15 / L 15, user-editable on the
+  demand page and labeled in every result and plan; class handling =
+  all-cars by default with an explicit opt-in PH mix toggle
+  (car .40 / motorcycle .35 / jeepney .10 / truck .03 / tricycle .03 /
+  suv .05 / bus .02 / ebike .02 — GUESS, pending citation, OFF by default,
+  because inventing a mix silently is worse than simulating plain cars).
+- If unanswered: defaults are used and labeled `assumed` everywhere results
+  appear.
 
 ---
 

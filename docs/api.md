@@ -70,12 +70,20 @@ class PeriodSummary(BaseModel):
     covered_minutes: int
     assumed_zero: list[str]                  # labeled "assumed" in UI
 
+class Assumption(BaseModel):                 # every inferred dimension, shown in the UI
+    kind: Literal["class_all_car", "class_mix", "turn_split", "approach_split"]
+    detail: str                              # one human sentence
+    editable: bool                           # true when the UI lets the user change it
+    values: dict | None                      # e.g. {"T": 0.70, "R": 0.15, "L": 0.15}
+
 class DemandSummary(BaseModel):
     valid: bool
     errors: list[CsvError]
     intersection_id: str | None
+    format: Literal["full", "simple_approach", "simple_intersection"]
     classes_present: list[str]
     periods: list[PeriodSummary]
+    assumptions: list[Assumption]            # empty for full-format data
 
 class Metrics(BaseModel):
     avg_delay_s: float;  avg_delay_per_approach: dict[str, float]
@@ -92,8 +100,9 @@ class GehPair(BaseModel):
 
 class GehReport(BaseModel):
     status: Literal["matches", "does_not_match", "no_data"]
+    level: Literal["turn", "approach", "intersection"]  # the data's own granularity
     pct_under_5: float
-    pairs: list[GehPair]
+    pairs: list[GehPair]                     # turn="" at coarser levels
 
 class TimingPlan(BaseModel):
     cycle_s: int; yellow_s: float; all_red_s: float
@@ -109,6 +118,8 @@ class PlanOutput(BaseModel):
     before: Metrics; after: Metrics
     improvement: dict[str, float]            # delay_delta_s, queue_delta_veh, throughput_delta_vph
     validation: GehReport
+    demand_basis: Literal["observed (full)", "observed totals + assumed splits"]
+    assumptions: list[Assumption]            # carried from the demand upload
     objective: str                           # "min w1*avg_delay + w2*avg_queue - w3*throughput"
     weights: dict[str, float]
     generated_at: datetime
@@ -201,10 +212,22 @@ network is kept; failed ops list is stored for review.
 ### POST /projects/{id}/demand
 Multipart: `csv_file` (the counts CSV) + optional `approach_map`
 (`{"NE": "N"}` — remap CSV approach labels to network labels; part of the
-mapping-review step in AGENTS §7).
+mapping-review step in AGENTS §7) + optional `turn_split` (JSON, e.g.
+`{"T": 0.7, "R": 0.15, "L": 0.15}`) and `assume_ph_mix` (`"true"`).
 
-`200` → `{"demand": DemandSummary}` — includes per-period status; `no_data`
-periods must be filled by the user: optimize refuses them (stop and ask).
+Two CSV schemas are accepted (detected by header):
+- `full` (AGENTS §7): `intersection_id,approach,turn,time_start,time_end,vehicle_class,count`
+- `simple_approach`: `time_start,time_end,approach,count` (+ optional `location`, informational)
+- `simple_intersection`: `time_start,time_end,count`
+
+For simple data, missing dimensions are filled by LABELED assumptions (turn
+split, class mix / all-cars, approach split) — reported in
+`demand.assumptions`, never silent (AGENTS §7 "If defaults are used, label
+them"). `time_end` may be `24:00`.
+
+`200` → `{"demand": DemandSummary}` — includes `format`, `assumptions`, and
+per-period status; `no_data` periods must be filled by the user: optimize
+refuses them (stop and ask).
 Errors: `400 VALIDATION` (with every CSV error listed), `404`.
 
 ### GET /projects/{id}/demand
