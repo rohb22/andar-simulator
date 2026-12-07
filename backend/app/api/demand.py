@@ -81,6 +81,7 @@ from app.models.errors import CODE_NOT_FOUND, CODE_VALIDATION, error_response
 from app.sim.curation import (
     Arm,
     Intersection,
+    arm_tokens,
     arms as curated_arms,
     intersection_path,
     load_or_default,
@@ -310,42 +311,10 @@ def _periods_of(counts: CountsResult) -> list[dict]:
 def _approach_tokens(arm_list: list[Arm]) -> dict[str, str]:
     """The token each kept entering arm is addressed by, keyed by edge id.
 
-    The canonical token is the arm name when it is unique, else its compass
-    label when that is unambiguous, else ``edge:<id>``. Tokens are unique, so
-    every row the expansion produces can be routed back to exactly one edge.
+    Delegates to `app.sim.curation.arm_tokens` so the optimizer (Task C.3)
+    labels the same arms exactly as the upload did.
     """
-    name_counts: dict[str, int] = {}
-    for arm in arm_list:
-        name = (arm.name or "").strip()
-        if name:
-            key = name.casefold()
-            name_counts[key] = name_counts.get(key, 0) + 1
-    label_counts: dict[str, int] = {}
-    for arm in arm_list:
-        if arm.from_label:
-            label_counts[arm.from_label] = (
-                label_counts.get(arm.from_label, 0) + 1
-            )
-
-    tokens: dict[str, str] = {}
-    for arm in arm_list:
-        name = (arm.name or "").strip()
-        if name and name_counts[name.casefold()] == 1:
-            tokens[arm.edge_id] = name
-        elif arm.from_label and label_counts[arm.from_label] == 1:
-            tokens[arm.edge_id] = arm.from_label
-        else:
-            tokens[arm.edge_id] = f"edge:{arm.edge_id}"
-
-    # A name that collides with another arm's label/edge token would be
-    # ambiguous; fall back to the always-unique edge key for the colliding arms.
-    token_counts: dict[str, int] = {}
-    for token in tokens.values():
-        token_counts[token] = token_counts.get(token, 0) + 1
-    for edge_id, token in list(tokens.items()):
-        if token_counts[token] > 1:
-            tokens[edge_id] = f"edge:{edge_id}"
-    return tokens
+    return arm_tokens(arm_list)
 
 
 def demand_arms(document: Intersection, net) -> tuple[list[Arm], dict[str, str]]:

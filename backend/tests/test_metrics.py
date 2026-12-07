@@ -194,3 +194,21 @@ def test_fixture_summary_is_sane(fixture_net: Path, tmp_path: Path) -> None:
     assert metrics["inserted"] >= metrics["completed"]
     assert metrics["teleports"] == 0, output.stderr_tail
     assert metrics["collisions"] == 0, output.stderr_tail
+
+    # Task C.3: a curated intersection reports its kept arms only. Excluding the
+    # west arm (204) removes it from every per-approach metric, and the queue
+    # average is over the kept arms alone (no measured zero diluting it).
+    narrowed = summarize(
+        fixture_net,
+        JUNCTION_ID,
+        output.paths,
+        warmup_s=0,
+        eval_s=EVAL_S,
+        end_s=END_S,
+        kept_edges={"201", "202", "203", "-201", "-202", "-203"},
+    )
+    assert set(narrowed["queue_per_approach"]) == {"N", "E", "S"}, narrowed
+    assert "W" not in narrowed["avg_delay_per_approach"], narrowed
+    assert narrowed["avg_queue_veh"] == pytest.approx(
+        sum(narrowed["queue_per_approach"].values()) / 3
+    )

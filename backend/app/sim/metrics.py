@@ -222,6 +222,8 @@ def summarize(
     warmup_s: float,
     eval_s: float,
     end_s: float,
+    *,
+    kept_edges: set[str] | None = None,
 ) -> dict:
     """Combine the four outputs into the per-approach metrics dict.
 
@@ -241,6 +243,11 @@ def summarize(
     ``max_queue_veh`` is the peak queue on any single approach (from
     `parse_queue`'s per-edge ``max``); ``avg_queue_veh`` averages the per
     approach means.
+
+    `kept_edges` is the curated intersection's kept edge set (Task C.3). When
+    given, only those approaches are reported and averaged, so an arm a human
+    excluded has no metric at all (not even a measured zero that would dilute
+    the averages). ``None`` reports every approach, unchanged.
     """
     if eval_s <= 0:
         raise ValueError(f"eval_s must be positive, got {eval_s!r}")
@@ -252,6 +259,10 @@ def summarize(
 
     net = load_net(net_path)
     approaches = junction_approaches(net, junction_id)
+    if kept_edges is not None:
+        approaches = [
+            approach for approach in approaches if approach.edge_id in kept_edges
+        ]
     label_by_edge = {approach.edge_id: approach.label for approach in approaches}
 
     trips = _tripinfo_elements(out_paths["tripinfo"], warmup_s)

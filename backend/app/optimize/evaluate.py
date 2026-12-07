@@ -116,6 +116,7 @@ def sim_runner(
     warmup_s: float = config.WARMUP_S,
     eval_s: float = config.EVAL_S,
     junction_id: str | None = None,
+    kept_edges: set[str] | None = None,
 ) -> dict:
     """The real runner: SUMO run (Task 1.7) + metrics (Task 1.8).
 
@@ -123,6 +124,10 @@ def sim_runner(
     `evaluate_plan` supplies them when it is given ``runner=None``. `end_s` must
     cover ``warmup_s + eval_s`` (Task 2.4 builds flows that long), otherwise
     `summarize` refuses, which is the honest failure.
+
+    `kept_edges` is the curated intersection's edge set (Task C.3): per-approach
+    metrics and movement counts then cover only those edges, so an excluded arm
+    is never reported as a zero. ``None`` keeps the whole-junction behaviour.
     """
     if junction_id is None:
         raise ValueError(
@@ -138,27 +143,46 @@ def sim_runner(
         end_s,
     )
     metrics = summarize(
-        net_path, junction_id, output.paths, warmup_s, eval_s, end_s
+        net_path,
+        junction_id,
+        output.paths,
+        warmup_s,
+        eval_s,
+        end_s,
+        kept_edges=kept_edges,
     )
     metrics[_SIM_PAIRS] = _movement_counts(
-        output.paths["vehroute"], warmup_s, net_path, junction_id
+        output.paths["vehroute"],
+        warmup_s,
+        net_path,
+        junction_id,
+        kept_edges=kept_edges,
     )
     return metrics
 
 
-def _movement_counts(vehroute_path, warmup_s: float, net_path, junction_id: str) -> dict:
+def _movement_counts(
+    vehroute_path,
+    warmup_s: float,
+    net_path,
+    junction_id: str,
+    kept_edges: set[str] | None = None,
+) -> dict:
     """Completed vehicles per ``(approach label, turn)`` in the evaluation window.
 
     `parse_vehroute` counts ``(first_edge, last_edge)`` pairs — the two edges of
     every embedded flow route (Task 1.6). `turn_pairs` supplies the label and
     turn of each such movement, so the same geometry that built the demand
     attributes the simulated count (Task 1.5). A pair the junction does not
-    offer is skipped: it cannot be a movement of this intersection.
+    offer is skipped: it cannot be a movement of this intersection. With
+    `kept_edges`, a movement touching an excluded edge is skipped too (Task C.3).
     """
     net = load_net(net_path)
     by_edges = {
         (pair.from_edge_id, pair.to_edge_id): (pair.from_label, pair.turn)
         for pair in turn_pairs(net, junction_id)
+        if kept_edges is None
+        or (pair.from_edge_id in kept_edges and pair.to_edge_id in kept_edges)
     }
     counts: dict[tuple[str, str], int] = {}
     for (first_edge, last_edge), count in parse_vehroute(
@@ -194,6 +218,7 @@ def evaluate_plan(
     junction_id: str,
     weights: dict,
     cache=None,
+    kept_edges: set[str] | None = None,
 ) -> dict:
     """Simulate `scenario` once on `seed` and score it.
 
@@ -204,11 +229,13 @@ def evaluate_plan(
     `net_path` is the network the cache key is built from and `junction_id` is
     what per-approach attribution needs; `scenario.net_path` is what actually
     runs (a candidate scenario may run a rebuilt enforcer variant).
+    `kept_edges` scopes the real runner's metrics to the curated arms (Task C.3).
 
-    `runner=None` uses `sim_runner` with this call's `warmup_s`, `eval_s` and
-    `junction_id`. The cache key covers the files, seed and end time only — as
-    the Task 2.11 interface specifies — so all evaluations of one project must
-    share the same warm-up/evaluation window (the `config` defaults).
+    `runner=None` uses `sim_runner` with this call's `warmup_s`, `eval_s`,
+    `junction_id` and `kept_edges`. The cache key covers the files, seed and end
+    time only — as the Task 2.11 interface specifies — so all evaluations of one
+    project must share the same warm-up/evaluation window (the `config`
+    defaults).
     """
     if runner is None:
         runner = partial(
@@ -216,6 +243,7 @@ def evaluate_plan(
             warmup_s=warmup_s,
             eval_s=eval_s,
             junction_id=junction_id,
+            kept_edges=kept_edges,
         )
 
     key = None
@@ -412,6 +440,7 @@ def evaluate_across_seeds(
     junction_id: str,
     weights: dict,
     cache=None,
+    kept_edges: set[str] | None = None,
 ) -> dict:
     """Evaluate one scenario on every seed in `seeds`; report score mean ± std.
 
@@ -448,6 +477,7 @@ def evaluate_across_seeds(
             junction_id,
             weights,
             cache=cache,
+            kept_edges=kept_edges,
         )
         for seed in seeds
     ]

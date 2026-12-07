@@ -54,12 +54,15 @@ from app.demand.flows import FlowBuildError  # noqa: E402
 from app.optimize.cache import RunCache  # noqa: E402
 from app.optimize.geh import GEH_MATCH_LIMIT  # noqa: E402
 from app.optimize.optimizer import (  # noqa: E402
+    curation_for_project,
     normalise_net_for_cache,
     optimize_period,
     result_for_json,
 )
 from app.sim.build_net import SumoError, build_from_osm  # noqa: E402
-from app.sim.network import junction_approaches, load_net, turns_by_approach  # noqa: E402
+from app.sim.curation import intersection_path  # noqa: E402
+from app.sim.curation import movements as curated_movements  # noqa: E402
+from app.sim.network import load_net  # noqa: E402
 from app.sim.run import SimRunError  # noqa: E402
 from run_headless import pick_junction  # noqa: E402
 
@@ -207,12 +210,27 @@ def run(args: argparse.Namespace) -> int:
         _log("ERROR: the counts CSV failed validation; nothing was optimized")
         return 1
 
-    approaches = [approach.label for approach in junction_approaches(net, junction_id)]
+    # Addendum C.3: the curated intersection decides the arms. A project folder
+    # that carries `net/intersection.json` (the CLI's --out) is used as stored;
+    # with none, the junction's default curation reproduces the old behaviour.
+    document, arm_list, tokens = curation_for_project(net, net_path, junction_id)
+    _log(
+        f"curation: {'stored' if intersection_path(out_dir).is_file() else 'default'} "
+        f"— {len(arm_list)} kept entering arm(s)"
+    )
+    approaches = [tokens[arm.edge_id] for arm in arm_list]
+    available_turns: dict[str, set[str]] = {
+        token: set() for token in tokens.values()
+    }
+    for movement in curated_movements(document, net):
+        token = tokens.get(movement.from_edge_id)
+        if token is not None:
+            available_turns[token].add(movement.turn)
     expanded = expand_counts(
         counts,
         approaches,
         assume_ph_mix=True if args.ph_mix else None,
-        available_turns=turns_by_approach(net, junction_id),
+        available_turns=available_turns,
     )
     _log(
         f"demand: {counts.format}, {len(counts.rows)} uploaded row(s) -> "

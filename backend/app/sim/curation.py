@@ -253,6 +253,47 @@ def load_or_default(
 # --- Derivations ------------------------------------------------------------
 
 
+def arm_tokens(arm_list: Sequence[Arm]) -> dict[str, str]:
+    """The token each entering arm is addressed by, keyed by edge id.
+
+    The canonical token is the arm name when it is unique, else its compass
+    label when that is unambiguous, else ``edge:<id>``. Tokens are unique, so
+    every demand row (which carries a token) can be routed back to exactly one
+    edge — the same map decides the demand labels and the optimizer's PCU rates
+    (Tasks C.2/C.3), so both sides can never drift apart.
+    """
+    name_counts: dict[str, int] = {}
+    for arm in arm_list:
+        name = (arm.name or "").strip()
+        if name:
+            key = name.casefold()
+            name_counts[key] = name_counts.get(key, 0) + 1
+    label_counts: dict[str, int] = {}
+    for arm in arm_list:
+        if arm.from_label:
+            label_counts[arm.from_label] = label_counts.get(arm.from_label, 0) + 1
+
+    tokens: dict[str, str] = {}
+    for arm in arm_list:
+        name = (arm.name or "").strip()
+        if name and name_counts[name.casefold()] == 1:
+            tokens[arm.edge_id] = name
+        elif arm.from_label and label_counts[arm.from_label] == 1:
+            tokens[arm.edge_id] = arm.from_label
+        else:
+            tokens[arm.edge_id] = f"edge:{arm.edge_id}"
+
+    # A name that collides with another arm's label/edge token would be
+    # ambiguous; fall back to the always-unique edge key for the colliding arms.
+    token_counts: dict[str, int] = {}
+    for token in tokens.values():
+        token_counts[token] = token_counts.get(token, 0) + 1
+    for edge_id, token in list(tokens.items()):
+        if token_counts[token] > 1:
+            tokens[edge_id] = f"edge:{edge_id}"
+    return tokens
+
+
 def kept_edges(document: Intersection, net) -> KeptEdges:
     """The kept entering/exiting edge ids (sorted, excluded/internal removed)."""
     centre = _centre_ids(document)

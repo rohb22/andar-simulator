@@ -11,8 +11,9 @@ One call per period, reusing the modules that own each step:
 3. **Before** — ``baseline.before_scenario`` (Task 2.9) evaluated across
    ``cfg.SEEDS`` (Task 2.10), cached by content hash (Task 2.11).
 4. **Phase plan + Webster baseline** — the plan in force is the project's
-   stored ``<project>/net/phases.json`` or the per-approach default
-   (``phases.default_phases``, addendum P.1). ``webster.phase_y_for_plan``
+   stored ``<project>/net/phases.json`` or the per-approach default derived
+   from the curated intersection (``phases.default_phases``, addenda P.1/C.1,
+   Task C.3). ``webster.phase_y_for_plan``
    builds one flow ratio per phase's approach edge and ``webster_phases``
    (addendum P.2/P.4) splits the cycle across the K single-approach phases;
    the plan's movements are attached to each `TimingPhase` so the TLS writer
@@ -92,7 +93,15 @@ from app.optimize.webster import (
     phase_y_for_plan,
     webster_phases,
 )
-from app.sim.network import junction_approaches, load_net
+from app.sim.curation import (
+    arm_tokens,
+    arms as curated_arms,
+    intersection_path,
+    kept_edges,
+    load_or_default,
+    movements as curated_movements,
+)
+from app.sim.network import load_net
 from app.sim.vtypes import write_vtypes
 
 # How many candidates the result reports, best first (Task 2.13). A report
@@ -185,7 +194,16 @@ def optimize_period(
     net = load_net(net_path)
     workdir = Path(net_path).parent / "optimize" / period_id
 
-    # 2. Build the period's flows exactly once; every scenario shares them.
+    # 1b. The curated intersection decides which arms exist (Task C.3). With
+    #     nothing stored the default curation reproduces the old junction-wide
+    #     behaviour, so an uncurated project is unchanged.
+    document, arm_list, tokens = curation_for_project(net, net_path, junction_id)
+    approach_edges = {tokens[arm.edge_id]: arm.edge_id for arm in arm_list}
+    kept = kept_edges(document, net)
+    kept_edge_ids = set(kept.entering) | set(kept.exiting)
+
+    # 2. Build the period's flows exactly once; every scenario shares them. The
+    #    curated movements/edges mean an excluded arm never receives a flow.
     routes_path = build_period_flows(
         net,
         junction_id,
@@ -194,6 +212,8 @@ def optimize_period(
         cfg.WARMUP_S,
         cfg.EVAL_S,
         workdir / "flows.rou.xml",
+        movements=curated_movements(document, net),
+        approach_edges=approach_edges,
     )
     # The flows name vTypes, so every run must load their definitions.
     vtypes_path = write_vtypes(workdir / "vtypes.add.xml")
@@ -205,14 +225,31 @@ def optimize_period(
     before = before_scenario(net_path, junction_id)
     _add_vtypes(before, vtypes_path)
     before_result = _evaluate(
-        runner, before, routes_path, seeds, cfg, junction_id, weights, cache
+        runner,
+        before,
+        routes_path,
+        seeds,
+        cfg,
+        junction_id,
+        weights,
+        cache,
+        kept_edge_ids=kept_edge_ids,
     )
 
     # 4. The phase plan in force (stored net/phases.json, else the per-approach
-    #    default) and Webster's K-phase split from this period's own demand.
-    phase_plan = _load_phase_plan(net, junction_id, net_path)
+    #    default derived from the curation) and Webster's K-phase split from
+    #    this period's own demand.
+    phase_plan = _load_phase_plan(net, junction_id, net_path, document)
     webster = _webster_plan(
-        net, junction_id, phase_plan, assigned, covered_seconds, cfg, fixed_cycle_s
+        net,
+        junction_id,
+        phase_plan,
+        assigned,
+        covered_seconds,
+        cfg,
+        fixed_cycle_s,
+        arm_list,
+        tokens,
     )
     if isinstance(webster, dict):  # saturated beyond what the phase plan can serve
         return {
@@ -265,6 +302,7 @@ def optimize_period(
                     junction_id,
                     weights,
                     cache,
+                    kept_edge_ids=kept_edge_ids,
                 ),
             )
         )
@@ -381,14 +419,46 @@ def _add_vtypes(scenario, vtypes_path: Path) -> None:
     scenario.additional_paths = [Path(vtypes_path)] + list(scenario.additional_paths)
 
 
+def curation_for_project(net, net_path, junction_id: str):
+    """The project's stored curation, or the junction's default (Task C.3).
+
+    Returns ``(document, arm_list, tokens)``: the curation document, its kept
+    **entering** arms only, and the token each of those arms is addressed by in
+    demand rows (`app.sim.curation.arm_tokens`, the same rule the upload used).
+    The project folder is the net's grandparent (``<project>/net/net.net.xml``),
+    which is also where the CLI writes its net. With no stored curation the
+    default curation reproduces the old whole-junction behaviour, so an
+    uncurated project and the raw ``--osm`` CLI path are unchanged.
+    """
+    project_dir = Path(net_path).parent.parent
+    document = load_or_default(
+        intersection_path(project_dir), net, center_junctions=junction_id
+    )
+    arm_list = [
+        arm for arm in curated_arms(document, net) if arm.role == "entering"
+    ]
+    return document, arm_list, arm_tokens(arm_list)
+
+
 def _evaluate(
-    runner, scenario, routes_path, seeds, cfg, junction_id, weights, cache
+    runner,
+    scenario,
+    routes_path,
+    seeds,
+    cfg,
+    junction_id,
+    weights,
+    cache,
+    kept_edge_ids=None,
 ) -> dict:
     """`evaluate_across_seeds` with this project's window, keyed on the run net.
 
     The cache key is built from ``scenario.net_path`` — the net the run actually
     loads (a candidate may run a rebuilt enforcer variant) — so two different
     networks can never share one cache entry (AGENTS.md §11).
+
+    `kept_edge_ids` are the curated intersection's edges: the real runner then
+    reports no metric for an excluded arm (Task C.3).
     """
     return evaluate_across_seeds(
         runner,
@@ -402,6 +472,7 @@ def _evaluate(
         junction_id=junction_id,
         weights=weights,
         cache=cache,
+        kept_edges=kept_edge_ids,
     )
 
 
@@ -425,20 +496,25 @@ def _candidate_net(net_path, plain_prefix, junction_id: str, workdir: Path) -> P
     return normalise_net_for_cache(variant)
 
 
-def _load_phase_plan(net, junction_id: str, net_path) -> PhasePlan:
+def _load_phase_plan(net, junction_id: str, net_path, document) -> PhasePlan:
     """The phase plan the optimizer splits: stored ``net/phases.json`` or default.
 
     The file lives beside the built network at ``<project>/net/phases.json``
     (``phases.PHASES_REL``, docs/api.md), which is the same folder as
     ``net.net.xml`` for both a project folder and the CLI's ``--out`` tree. With
-    no stored plan the per-approach default is used, so optimize runs before
-    anyone edits the plan (addendum P.1). A malformed stored file raises rather
-    than silently reverting to the default (AGENTS.md §14, no silent fallbacks).
+    no stored plan the default is built from the curated intersection (names and
+    order from the curation, addendum C.1), so optimize runs before anyone edits
+    the plan. A malformed stored file raises rather than silently reverting to
+    the default (AGENTS.md §14, no silent fallbacks).
     """
     stored = load_phases(phases_path(Path(net_path).parent.parent))
     if stored is None:
-        return default_phases(net, junction_id)
-    return plan_from_phases(net, junction_id, stored, source="stored")
+        return default_phases(net, junction_id, document=document)
+    # A stored plan is an explicit human choice; the curation still scopes the
+    # unassigned/warning report, so an excluded arm is never listed.
+    return plan_from_phases(
+        net, junction_id, stored, source="stored", document=document
+    )
 
 
 def _phases_used(phase_plan: PhasePlan) -> list[dict]:
@@ -485,12 +561,15 @@ def _webster_plan(
     covered_seconds,
     cfg,
     fixed_cycle_s,
+    arm_list,
+    tokens,
 ):
     """Webster's K-phase plan, or a ``{"message"}`` dict when unservable.
 
     One flow ratio per phase, taken from that phase's own approach edge
-    (``phase_y_for_plan``): the label→edge map comes from
-    `junction_approaches`, the PCU rates from the period's rows. The operator
+    (``phase_y_for_plan``): the token→edge map comes from the curated entering
+    arms, the PCU rates from the period's rows. Only kept arms are mapped, so an
+    excluded edge can never contribute demand to a green split. The operator
     cycle, when given, is split and never changed.
 
     A saturated intersection (``WebsterUnsatError``) is retried at
@@ -503,16 +582,14 @@ def _webster_plan(
     ``{"message": str}``. The returned plan carries the phase plan's movements.
     """
     pcu_by_approach = pcu_rates_by_approach(assigned, covered_seconds)
-    approaches = junction_approaches(net, junction_id)
-    edge_by_label = {approach.label: approach.edge_id for approach in approaches}
+    # Kept entering arms only: a row for an excluded edge (impossible behind an
+    # upload, but a direct caller could pass one) contributes no PCU here.
     pcu_by_edge = {
-        edge: pcu_by_approach[label]
-        for label, edge in edge_by_label.items()
-        if label in pcu_by_approach
+        arm.edge_id: pcu_by_approach[tokens[arm.edge_id]]
+        for arm in arm_list
+        if tokens[arm.edge_id] in pcu_by_approach
     }
-    lanes_by_edge = {
-        approach.edge_id: approach.lane_count for approach in approaches
-    }
+    lanes_by_edge = {arm.edge_id: arm.lanes for arm in arm_list}
     phase_y = phase_y_for_plan(
         pcu_by_edge, lanes_by_edge, [phase.from_edge for phase in phase_plan.phases]
     )

@@ -40,7 +40,17 @@ from app.demand.expand import Assumption
 from app.optimize.optimizer import optimize_period
 from app.optimize.phases import Phase, phases_path, save_phases
 from app.optimize.tls import junction_type, set_junction_type
+from app.plans.generate import plans_payload
 from app.sim.build_net import build_from_osm
+from app.sim.curation import (
+    EdgeCuration,
+    Intersection,
+    default_intersection,
+    intersection_path,
+    movements as curated_movements,
+    save_intersection,
+)
+from app.sim.network import load_net
 
 FIXTURE_OSM = Path(__file__).resolve().parent / "fixtures" / "crossing.osm.xml"
 JUNCTION_ID = "1"
@@ -437,3 +447,109 @@ def test_simple_format_result_carries_the_basis_and_assumptions(
     # Granularity follows the upload: simple_approach validates per approach.
     assert result["validation"]["level"] == "approach"
     assert result["validation"]["status"] == "matches"
+
+
+# --- Curated intersection (addendum C.3) ------------------------------------
+
+
+def _excluding(document: Intersection, excluded: set[str]) -> Intersection:
+    """A copy of a default curation with the given arms marked excluded."""
+    return Intersection(
+        center_junctions=document.center_junctions,
+        edges={
+            edge_id: (
+                EdgeCuration(name=entry.name, role="excluded")
+                if edge_id in excluded
+                else entry
+            )
+            for edge_id, entry in document.edges.items()
+        },
+        phase_order=document.phase_order,
+    )
+
+
+def test_curated_exclusion_removes_the_arm_from_phases_flows_and_plan(
+    tmp_path: Path,
+) -> None:
+    """Task C.3: keeping 3 of 4 arms simulates exactly those 3.
+
+    The west arm (``204`` entering, ``-204`` exiting) is excluded in the stored
+    curation. The optimizer must derive the phase names/order from the curation,
+    write flows only on the kept arms, and let no metric, phase or plan line
+    mention the excluded edge.
+    """
+    plain_prefix = tmp_path / "plain" / "base"
+    net_path = build_from_osm(FIXTURE_OSM, tmp_path / "net", plain_prefix)
+    net = load_net(net_path)
+    document = default_intersection(net, center_junctions=JUNCTION_ID)
+    curated = _excluding(document, {"204", "-204"})
+    save_intersection(intersection_path(tmp_path), curated)
+
+    # Demand only for the movements the curated intersection still has: removing
+    # the west arm also removes the turns into/out of it (E's through, N's
+    # right), which is exactly what the curation means.
+    label_by_edge = {"201": "N", "202": "E", "203": "S"}
+    rows = [
+        CountsRow(None, label_by_edge[movement.from_edge_id], movement.turn,
+                  _AM_WINDOW[0], _AM_WINDOW[1], "car", 100)
+        for movement in curated_movements(curated, net)
+    ]
+    runner = FakeRunner(_sim_pairs(rows))
+    result = _optimize((net_path, plain_prefix), AM_PERIOD, rows, runner)
+
+    assert result["status"] == "complete"
+    # 3 of the 4 default phases survive, with the curation-derived names/order.
+    assert [phase["name"] for phase in result["phases"]] == [
+        "Northbound",
+        "Eastbound",
+        "Southbound",
+    ]
+    assert [phase.name for phase in result["plan"].phases] == [
+        "Northbound",
+        "Eastbound",
+        "Southbound",
+    ]
+
+    kept_edges = {"201", "202", "203", "-201", "-202", "-203"}
+    for phase in result["phases"]:
+        assert phase["movements"]
+        for from_edge, to_edge in phase["movements"]:
+            assert from_edge in kept_edges, phase
+            assert to_edge in kept_edges, phase
+
+    # Flows: one per counted kept movement, none touching the excluded edge.
+    flows = (
+        Path(net_path).parent / "optimize" / "am_peak" / "flows.rou.xml"
+    ).read_text(encoding="utf-8")
+    assert "204" not in flows
+    assert flows.count("<flow ") == len(rows)
+
+    # Metrics and plan text: the simulated counts are the kept movements only,
+    # and the plan names exactly the three kept phases.
+    assert set(approach for approach, _turn in result["after"]["sim_pairs_mean"]) == {
+        "N",
+        "E",
+        "S",
+    }
+    plan_text = plans_payload([result], "Curated")["plans"][0]["text"]
+    assert "Westbound" not in plan_text
+    assert "204" not in plan_text
+    assert plan_text.count("Phase ") == 3
+
+
+def test_uncurated_project_keeps_the_default_junction_phases(
+    built: tuple[Path, Path],
+) -> None:
+    """A project without a stored curation is unchanged (all four arms)."""
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+
+    result = _optimize(built, AM_PERIOD, rows, runner)
+
+    assert result["status"] == "complete"
+    assert [phase["name"] for phase in result["phases"]] == [
+        "Northbound",
+        "Eastbound",
+        "Southbound",
+        "Westbound",
+    ]
