@@ -26,9 +26,9 @@ from app import db
 from app.api.projects import _clear_demand, _db_path, _net_path, _project_dir
 from app.models.errors import CODE_VALIDATION, error_response
 from app.sim.curation import (
-    Arm,
     EdgeCuration,
     Intersection,
+    arm_warnings,
     arms,
     intersection_path,
     kept_edges,
@@ -113,24 +113,6 @@ def _document_from_body(body: IntersectionBody) -> Intersection:
     )
 
 
-def _warnings(document: Intersection, arm_list: list[Arm]) -> list[str]:
-    """Plain notes the editor shows (diagonal arms, no entering arm kept)."""
-    warnings: list[str] = []
-    entering = [arm for arm in arm_list if arm.role == "entering"]
-    for arm in entering:
-        if arm.from_label is None:
-            warnings.append(
-                f"arm {arm.edge_id} has no compass label (diagonal or unreadable) "
-                f"— name it and use its name or 'edge:{arm.edge_id}' for demand"
-            )
-    if not entering:
-        warnings.append(
-            "no entering arm is kept — mark at least one arm as entering before "
-            "uploading counts"
-        )
-    return warnings
-
-
 def _payload(net, document: Intersection) -> dict:
     """The contract body shared by GET and POST (minus POST's note)."""
     arm_list = arms(document, net)
@@ -146,7 +128,7 @@ def _payload(net, document: Intersection) -> dict:
             }
             for arm in arm_list
         ],
-        "warnings": _warnings(document, arm_list),
+        "warnings": arm_warnings(arm_list),
     }
 
 

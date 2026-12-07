@@ -375,6 +375,36 @@ def movements(document: Intersection, net) -> list[Movement]:
     return collected
 
 
+# --- Warnings ---------------------------------------------------------------
+
+
+def arm_warnings(arm_list: Sequence[Arm]) -> list[str]:
+    """Plain notes for arms that still need a human action (docs/api.md).
+
+    Only a **kept entering** arm with neither a name nor a compass label needs
+    action: demand rows and plans must be able to address it. A named arm, an
+    excluded edge and an exit arm are silent — the name is the human's answer,
+    an excluded edge is not part of the intersection, and exits carry no demand.
+    """
+    warnings: list[str] = []
+    entering = [arm for arm in arm_list if arm.role == "entering"]
+    for arm in entering:
+        if (arm.name or "").strip():
+            continue
+        if arm.from_label is None:
+            warnings.append(
+                f"arm {arm.edge_id} has no compass label and no name — name it "
+                f"(or use 'edge:{arm.edge_id}' in your CSV) so demand and plans "
+                "can refer to it."
+            )
+    if not entering:
+        warnings.append(
+            "no entering arm is kept — mark at least one arm as entering before "
+            "uploading counts"
+        )
+    return warnings
+
+
 # --- Validation -------------------------------------------------------------
 
 

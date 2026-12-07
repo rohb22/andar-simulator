@@ -15,7 +15,10 @@ Three conventions are worth knowing:
 * **Warnings.** A diagonal arm (bearing outside the N/E/S/W ±45° windows) is
   rendered but left unlabelled, and the reason goes into `warnings`; the same
   geometry would otherwise be a 500. Movements through such an arm are omitted
-  from `turns` rather than guessed at (addendum D.1).
+  from `turns` rather than guessed at (addendum D.1). Once the project has a
+  stored curation (`net/intersection.json`), the bearing/U-turn notes it
+  already answers are dropped: naming or excluding an arm is the human decision
+  that made them actionable, so repeating them would read as an error.
 * **One-way.** A real road edge is two-way when its reverse twin exists, i.e.
   when another real edge runs from its ``to`` node back to its ``from`` node;
   otherwise it is one-way. This is the honest test on the built network: OSM
@@ -47,6 +50,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import db
 from app.api.projects import _db_path, _net_path, _project_dir
+from app.sim.curation import intersection_path
 from app.sim.network import (
     UTurnNotSupported,
     approach_label_or_none,
@@ -402,6 +406,22 @@ def _labels_and_turns(
     return labels, turns, list(dict.fromkeys(warnings + turn_warnings))
 
 
+# Raw geometry notes a stored curation already answers: naming or excluding a
+# diagonal arm, or accepting a U-turn, is the human decision they ask for.
+CURATION_RESOLVED_MARKERS = ("compass window", "U-turn")
+
+
+def _warnings_after_curation(warnings: list[str], curated: bool) -> list[str]:
+    """Drop the notes a stored curation has already resolved; keep the rest."""
+    if not curated:
+        return warnings
+    return [
+        warning
+        for warning in warnings
+        if not any(marker in warning for marker in CURATION_RESOLVED_MARKERS)
+    ]
+
+
 def _edge_payload(edge, labels: dict[str, str], pairs: set[tuple[str, str]],
                   lonlat: LonLatConverter) -> Edge:
     from_id = edge.getFromNode().getID()
@@ -421,12 +441,19 @@ def _edge_payload(edge, labels: dict[str, str], pairs: set[tuple[str, str]],
     )
 
 
-def build_network(net, junction_id: str, network_version: int) -> NetworkResponse:
-    """Build the whole response for an already-read net (also used by tests)."""
+def build_network(
+    net, junction_id: str, network_version: int, curated: bool = False
+) -> NetworkResponse:
+    """Build the whole response for an already-read net (also used by tests).
+
+    ``curated`` says the project has a stored intersection document; the raw
+    diagonal/U-turn notes such a curation already answers are then dropped.
+    """
     lonlat = _lonlat_converter(net)
     edges = _real_edges(net)
     pairs = {(edge.getFromNode().getID(), edge.getToNode().getID()) for edge in edges}
     labels, turns, warnings = _labels_and_turns(net, junction_id)
+    warnings = _warnings_after_curation(warnings, curated)
 
     return NetworkResponse(
         junctions=[
@@ -486,7 +513,10 @@ def network_version(project_id: str) -> int:
 
 def _read_network(net_path: Path, junction_id: str, project_id: str) -> NetworkResponse:
     """Blocking work: read the net file and build the payload."""
-    return build_network(load_net(net_path), junction_id, network_version(project_id))
+    curated = intersection_path(_project_dir(project_id)).is_file()
+    return build_network(
+        load_net(net_path), junction_id, network_version(project_id), curated=curated
+    )
 
 
 @router.get(

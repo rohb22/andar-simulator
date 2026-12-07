@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import db
 from app.api import projects as projects_api
 from app.main import app
 from app.sim.curation import default_intersection, load_intersection
@@ -69,6 +70,23 @@ def _upload_counts(project_id: str, path: Path = COUNTS_FULL):
 
 def _status(project_id: str) -> str:
     return client.get(f"/projects/{project_id}").json()["project"]["status"]
+
+
+def _project_with_net(data_dir: Path, net_path: Path) -> str:
+    """A project-like row + folder whose `net.net.xml` is `net_path`."""
+    project = db.create_project(
+        data_dir / "app.db", name="Diagonal crossing", source="osm_file"
+    )
+    db.update_project(
+        project["id"],
+        data_dir / "app.db",
+        junction_id="1",
+        status="network_ready",
+    )
+    target = data_dir / "projects" / project["id"] / "net" / "net.net.xml"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(net_path.read_bytes())
+    return project["id"]
 
 
 # --- GET --------------------------------------------------------------------
@@ -186,6 +204,32 @@ def test_saved_curation_names_and_orders_the_default_phases(project: dict) -> No
         for phase in phases["phases"]
         for movement in phase["movements"]
     }
+
+
+# --- Diagonal arms and their warning ---------------------------------------
+
+
+def test_diagonal_arm_warning_only_while_unnamed(
+    data_dir: Path, diagonal_arm_net: Path
+) -> None:
+    """A named or excluded diagonal arm is a human answer, so it is silent."""
+    project_id = _project_with_net(data_dir, diagonal_arm_net)
+
+    unnamed = _get(project_id)
+    assert unnamed["warnings"] == [
+        "arm 201 has no compass label and no name — name it (or use 'edge:201' "
+        "in your CSV) so demand and plans can refer to it."
+    ]
+
+    named = json.loads(json.dumps(unnamed["intersection"]))
+    named["edges"]["201"]["name"] = "Soldiers Road"
+    assert _post(project_id, named).json()["warnings"] == []
+
+    excluded = json.loads(json.dumps(named))
+    excluded["edges"]["201"]["role"] = "excluded"
+    body = _post(project_id, excluded).json()
+    assert body["warnings"] == []
+    assert "201" not in {arm["edge"] for arm in body["arms"]}
 
 
 # --- Validation and missing projects ---------------------------------------

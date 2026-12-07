@@ -20,6 +20,11 @@ from app import db
 from app.api import network as network_api
 from app.api import projects as projects_api
 from app.main import app
+from app.sim.curation import (
+    default_intersection,
+    intersection_path,
+    save_intersection,
+)
 from app.sim.network import load_net
 
 FIXTURE_OSM = Path(__file__).resolve().parent / "fixtures" / "crossing.osm.xml"
@@ -270,7 +275,53 @@ def test_diagonal_arm_renders_unlabelled_with_a_warning(
     )
 
 
+# --- Stored curation silences the raw geometry notes ------------------------
+
+
+def test_stored_curation_silences_the_diagonal_warnings(
+    data_dir: Path, diagonal_arm_net: Path
+) -> None:
+    project_id = _project_with_net(data_dir, diagonal_arm_net)
+
+    # No curation yet: the raw bearing note is reported, unchanged.
+    before = _network(project_id)
+    assert any("compass window" in warning for warning in before["warnings"])
+
+    net = load_net(data_dir / "projects" / project_id / "net" / "net.net.xml")
+    project_dir = data_dir / "projects" / project_id
+    save_intersection(
+        intersection_path(project_dir),
+        default_intersection(net, center_junctions="1"),
+    )
+
+    after = _network(project_id)
+    # Only the notes a curation answers are dropped; everything else stays.
+    assert not [
+        warning
+        for warning in after["warnings"]
+        if "compass window" in warning or "U-turn" in warning
+    ]
+    # Filtering warnings changes no geometry or movements.
+    assert after["turns"] == before["turns"]
+    assert [edge["id"] for edge in after["edges"]] == [
+        edge["id"] for edge in before["edges"]
+    ]
+
+
+def test_curation_filter_keeps_unrelated_warnings() -> None:
+    warnings = [
+        "bearing 30.6 degrees is not within a cardinal compass window; ...",
+        "edge '201' -> '-201' is a U-turn ...",
+        "unsafe green for phase 2 ...",
+    ]
+    assert network_api._warnings_after_curation(warnings, curated=True) == [
+        "unsafe green for phase 2 ..."
+    ]
+    assert network_api._warnings_after_curation(warnings, curated=False) == warnings
+
+
 # --- Errors -----------------------------------------------------------------
+
 
 def test_unknown_project_and_missing_network_are_404_envelopes(data_dir: Path) -> None:
     missing = client.get("/projects/p_deadbeef/network")

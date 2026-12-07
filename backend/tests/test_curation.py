@@ -19,6 +19,7 @@ from app.sim.build_net import PLAIN_SUFFIXES, build_from_osm, rebuild_from_plain
 from app.sim.curation import (
     EdgeCuration,
     Intersection,
+    arm_warnings,
     arms,
     default_intersection,
     kept_edges,
@@ -208,6 +209,43 @@ def test_multi_junction_centre_merges_the_arms(two_junction_net: Path) -> None:
     # third arm; the joint 12/-12 belongs to neither side.
     assert set(kept.entering) == {"201", "202", "203", "204", "205"}
     assert set(kept.exiting) == {"-201", "-202", "-203", "-204", "-205"}
+
+
+# --- Warnings ---------------------------------------------------------------
+
+
+def test_diagonal_arm_warns_only_while_it_is_unnamed(
+    diagonal_arm_net: Path,
+) -> None:
+    """Only a kept, unnamed diagonal entering arm asks the human for an action."""
+    net = load_net(diagonal_arm_net)
+    document = default_intersection(net, center_junctions=JUNCTION_ID)
+
+    unnamed = arms(document, net)
+    diagonal = next(arm for arm in unnamed if arm.edge_id == "201")
+    assert diagonal.name is None
+    assert diagonal.from_label is None
+    assert arm_warnings(unnamed) == [
+        "arm 201 has no compass label and no name — name it (or use 'edge:201' "
+        "in your CSV) so demand and plans can refer to it."
+    ]
+
+    # The human named it: nothing to warn about.
+    named_document = replace(
+        document,
+        edges={
+            **document.edges,
+            "201": EdgeCuration(name="Soldiers Road", role="entering"),
+        },
+    )
+    assert arm_warnings(arms(named_document, net)) == []
+
+    # The human excluded it: it is not part of the intersection any more.
+    excluded_document = replace(
+        document,
+        edges={**document.edges, "201": EdgeCuration(role="excluded")},
+    )
+    assert arm_warnings(arms(excluded_document, net)) == []
 
 
 # --- Validation -------------------------------------------------------------
