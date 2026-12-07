@@ -44,10 +44,10 @@ import ProjectList from './pages/ProjectList'
 import RunPage from './pages/RunPage'
 
 const TABS = [
-  { id: 'network', label: 'Network' },
-  { id: 'demand', label: 'Demand' },
-  { id: 'run', label: 'Run & results' },
-  { id: 'plans', label: 'Plans' },
+  { id: 'network', label: 'Review intersection', step: '1' },
+  { id: 'demand', label: 'Add traffic counts', step: '2' },
+  { id: 'run', label: 'Run analysis', step: '3' },
+  { id: 'plans', label: 'View plan', step: '4' },
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
@@ -132,42 +132,48 @@ function ProjectPage() {
   const activeTab: TabId = isTabId(requestedTab) ? requestedTab : 'network'
 
   return (
-    <section>
-      <p>
-        <Link to="/">← All projects</Link>
+    <section className="project-workspace">
+      <p className="back-link">
+        <Link to="/">← Back to projects</Link>
       </p>
 
-      <h1>{project?.name ?? 'Project'}</h1>
-
-      {project !== null ? (
-        <p className="muted">
-          <span className="status">{project.status}</span>
-          {' · '}
-          <code>{project.id}</code>
-          {' · '}
-          {project.source === 'bbox' ? 'bbox import' : 'file upload'}
-          {' · created '}
-          {formatCreatedAt(project.created_at)}
-          {project.junction_id !== null ? (
-            <>
-              {' · target junction '}
-              <code>{project.junction_id}</code>
-            </>
-          ) : null}
-        </p>
-      ) : (
-        <p className="muted">Loading project…</p>
-      )}
-
-      {project !== null ? (
-        <div className="page-actions">
-          <ConfirmDelete
-            projectId={project.id}
-            projectName={project.name}
-            label="Delete project"
-            onDeleted={() => navigate('/')}
-          />
+      <div className="project-hero">
+        <div>
+          <span className="eyebrow">Intersection project</span>
+          <h1>{project?.name ?? 'Loading project…'}</h1>
+          <p className="page-intro">
+            Follow the four steps below to review the intersection, add counts,
+            run the analysis, and get a practical traffic plan.
+          </p>
         </div>
+        {project !== null ? (
+          <span className="status-badge">{project.status}</span>
+        ) : null}
+      </div>
+
+      {project !== null ? (
+        <details className="project-details">
+          <summary>Project details and settings</summary>
+          <div className="project-details-content">
+            <dl>
+              <div><dt>Created</dt><dd>{formatCreatedAt(project.created_at)}</dd></div>
+              <div>
+                <dt>Map source</dt>
+                <dd>{project.source === 'bbox' ? 'Selected map area' : 'Uploaded OSM file'}</dd>
+              </div>
+              <div><dt>Project ID</dt><dd><code>{project.id}</code></dd></div>
+              {project.junction_id !== null ? (
+                <div><dt>Junction ID</dt><dd><code>{project.junction_id}</code></dd></div>
+              ) : null}
+            </dl>
+            <ConfirmDelete
+              projectId={project.id}
+              projectName={project.name}
+              label="Delete project"
+              onDeleted={() => navigate('/')}
+            />
+          </div>
+        </details>
       ) : null}
 
       {loadError !== null ? (
@@ -175,12 +181,12 @@ function ProjectPage() {
       ) : null}
 
       {showCandidates && candidates.length > 0 ? (
-        <section className="card">
-          <h2>Target junction</h2>
+        <section className="card attention-card">
+          <span className="eyebrow">Check before continuing</span>
+          <h2>Is this the right intersection?</h2>
           <p>
-            The backend auto-selected the junction with the most incoming edges.
-            If this is the wrong crossing, switch it now — switching clears any
-            demand uploaded for the previous junction.
+            We selected the most likely crossing. Choose a different one now if
+            needed. Changing it later will remove traffic counts already added.
           </p>
           <ul className="candidate-list">
             {candidates.map((candidate) => {
@@ -199,7 +205,7 @@ function ProjectPage() {
                     </div>
                   </div>
                   {active ? (
-                    <span className="badge">active</span>
+                    <span className="badge">Selected</span>
                   ) : (
                     <button
                       type="button"
@@ -243,7 +249,8 @@ function ProjectPage() {
             aria-selected={activeTab === tab.id}
             onClick={() => setSearchParams({ tab: tab.id })}
           >
-            {tab.label}
+            <span className="tab-step">{tab.step}</span>
+            <span>{tab.label}</span>
           </button>
         ))}
       </div>
@@ -279,13 +286,14 @@ function CheckingBackend() {
   const { apiUrl } = useDemoMode()
 
   return (
-    <section>
-      <h1>Checking the backend…</h1>
-      <p className="muted">
-        Waiting up to 3 seconds for <code>{apiUrl}/health</code>. If it does not
-        answer, the app switches to read-only demo mode — it never shows a blank
-        screen.
+    <section className="state-page">
+      <span className="spinner spinner-large" aria-hidden="true" />
+      <h1>Getting things ready…</h1>
+      <p className="page-intro">
+        We’re checking whether live analysis is available. If not, you can
+        still explore complete sample projects.
       </p>
+      <span className="sr-only">{apiUrl}</span>
     </section>
   )
 }
@@ -299,10 +307,9 @@ function OfflineBanner() {
   return (
     <div className="demo-banner" role="alert">
       <div className="demo-banner-text">
-        <strong>{READ_ONLY_BANNER}</strong>{' '}
-        Every screen below is static demo data; nothing can be created, edited or
-        simulated until the backend answers. Backend: <code>{apiUrl}</code>.
-        {detail !== '' ? <span className="muted"> {detail}</span> : null}
+        <strong>{READ_ONLY_BANNER}</strong>
+        <span>You can explore sample projects, but editing and new analyses are temporarily unavailable.</span>
+        <span className="sr-only">Backend: {apiUrl}. {detail}</span>
       </div>
       <button type="button" onClick={retry} disabled={retrying}>
         {retrying ? 'Checking…' : 'Retry connection'}
@@ -318,12 +325,16 @@ function AppShell() {
     <main>
       <header className="app-nav">
         <Link className="brand" to="/">
-          ANDAR Simulator
+          <span className="brand-mark" aria-hidden="true">A</span>
+          <span>
+            <strong>ANDAR</strong>
+            <small>Intersection planner</small>
+          </span>
         </Link>
-        <NavLink to="/" end>
-          Projects
-        </NavLink>
-        <NavLink to="/new">New project</NavLink>
+        <nav aria-label="Main navigation">
+          <NavLink to="/" end>Projects</NavLink>
+          <NavLink className="nav-create" to="/new">New project</NavLink>
+        </nav>
       </header>
 
       {state === 'offline' ? <OfflineBanner /> : null}
@@ -359,12 +370,12 @@ function AppShell() {
 
       <footer className="app-footer">
         <p>
-          <strong>All results are simulated estimates — validate in the field.</strong>
+          <strong>ANDAR provides simulated estimates, not field measurements.</strong>
         </p>
         <p>
-          Vehicles follow SUMO&rsquo;s standard lane-based model; motorcycle
-          filtering and lane sharing are not modeled. Demand is one typical day
-          per time-of-day period (no day-of-week or holiday logic).
+          Always validate recommendations on site before implementation.
+          Motorcycle filtering, lane sharing, day-of-week, and holiday effects
+          are not included.
         </p>
       </footer>
     </main>

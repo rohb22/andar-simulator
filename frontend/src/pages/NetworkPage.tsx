@@ -77,10 +77,16 @@ export default function NetworkPage({
   return (
     <section className="card tab-panel" role="tabpanel" aria-label="Network">
       <div className="page-heading">
-        <h2>Network</h2>
+        <div>
+          <span className="eyebrow">Step 1 of 4</span>
+          <h2>Review the intersection</h2>
+          <p className="section-intro">
+            Make sure the roads, lanes, and selected junction match the real location.
+          </p>
+        </div>
         {network !== null ? (
           <span className="status" title="Network version; an edit bumps it">
-            network v{network.network_version}
+            Map version {network.network_version}
           </span>
         ) : null}
       </div>
@@ -98,13 +104,6 @@ export default function NetworkPage({
 
       {network !== null ? (
         <>
-          <p className="muted">
-            {network.edges.length} edge
-            {network.edges.length === 1 ? '' : 's'} · {network.junctions.length}{' '}
-            junction{network.junctions.length === 1 ? '' : 's'} · target
-            junction <code>{targetJunctionId ?? network.junction_id}</code>
-          </p>
-
           <ul className="network-legend" aria-label="Map legend">
             {LANE_LEGEND.map((row) => (
               <li key={row.label} className="legend-item">
@@ -118,13 +117,13 @@ export default function NetworkPage({
             ))}
             <li className="legend-item">
               <span className="legend-dot" aria-hidden="true" />
-              target junction
+              selected intersection
             </li>
             <li className="legend-item">
               <span className="legend-badge" aria-hidden="true">
                 N
               </span>
-              approach (N/E/S/W at the arm midpoint)
+              road direction
             </li>
             <li className="legend-item">
               <span
@@ -132,7 +131,7 @@ export default function NetworkPage({
                 style={{ backgroundColor: '#7c3aed' }}
                 aria-hidden="true"
               />
-              selected (click an arm or the junction to edit)
+              selected road
             </li>
           </ul>
 
@@ -151,27 +150,33 @@ export default function NetworkPage({
             }
           />
 
-          <p className="muted">
-            Hover an edge for its name, lanes, speed and direction; click an arm
-            or the junction to edit it below. Colours encode lane count only;
-            vehicles follow SUMO&rsquo;s standard lane-based model.
+          <p className="map-help">
+            Select a road or the center point to make corrections. Hover over a
+            road to see its lane count, speed, and direction.
           </p>
 
-          <Editor
-            projectId={projectId}
-            network={network}
-            selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
-            selectedJunctionId={
-              selection?.kind === 'junction' ? selection.id : null
-            }
-            onNetworkUpdated={() => setAttempt((value) => value + 1)}
-          />
+          <details className="advanced-panel" open={selection !== null}>
+            <summary>
+              <span>
+                <strong>Correct road details</strong>
+                <small>Lane count, speed, direction, turns, and junction type</small>
+              </span>
+            </summary>
+            <Editor
+              projectId={projectId}
+              network={network}
+              selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
+              selectedJunctionId={selection?.kind === 'junction' ? selection.id : null}
+              onNetworkUpdated={() => setAttempt((value) => value + 1)}
+            />
+          </details>
 
           <button
             type="button"
+            className="button-secondary"
             onClick={() => setAttempt((value) => value + 1)}
           >
-            Reload network
+            Refresh map
           </button>
         </>
       ) : null}

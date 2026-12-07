@@ -138,7 +138,7 @@ function EdgePanel({ edge, staged, onStage }: EdgePanelProps) {
           value={laneCount}
           onChange={(event) => setLaneCount(event.target.value)}
         />
-        <button type="submit">Stage lane count</button>
+        <button type="submit">Add lane change</button>
       </form>
 
       <form className="editor-field" onSubmit={stageSpeed}>
@@ -154,7 +154,7 @@ function EdgePanel({ edge, staged, onStage }: EdgePanelProps) {
           value={speed}
           onChange={(event) => setSpeed(event.target.value)}
         />
-        <button type="submit">Stage speed</button>
+        <button type="submit">Add speed change</button>
       </form>
 
       <div className="editor-field">
@@ -163,7 +163,7 @@ function EdgePanel({ edge, staged, onStage }: EdgePanelProps) {
           type="button"
           onClick={() => onStage({ op: 'toggle_one_way', edge_id: edge.id })}
         >
-          Toggle one-way (currently {edge.one_way ? 'one-way' : 'two-way'})
+          Change to {edge.one_way ? 'two-way' : 'one-way'}
         </button>
       </div>
       <p className="muted">
@@ -221,7 +221,7 @@ function JunctionPanel({ junction, onStage }: JunctionPanelProps) {
             </option>
           ))}
         </select>
-        <button type="submit">Stage junction type</button>
+        <button type="submit">Add junction change</button>
       </form>
     </div>
   )
@@ -364,15 +364,14 @@ function OpsPanel({
   return (
     <div className="editor-ops">
       <h3>
-        Ops list ({ops.length} op{ops.length === 1 ? '' : 's'})
+        Pending changes ({ops.length})
       </h3>
       <p className="muted">
-        The backend rebuilds the network from the untouched OSM base and applies
-        this list in order. Apply sends the full list, never a delta.
+        Review your changes before updating the map.
       </p>
 
       {ops.length === 0 ? (
-        <p className="muted">No staged ops.</p>
+        <p className="muted">No changes added yet.</p>
       ) : (
         <ol className="ops-list">
           {ops.map((op, index) => (
@@ -404,9 +403,9 @@ function OpsPanel({
               Applying…
             </>
           ) : restorePending ? (
-            'Apply 0 ops (restore OSM base)'
+            'Restore original map'
           ) : (
-            `Apply ${ops.length} op${ops.length === 1 ? '' : 's'}`
+            `Apply ${ops.length} change${ops.length === 1 ? '' : 's'}`
           )}
         </button>
         <button
@@ -414,17 +413,12 @@ function OpsPanel({
           onClick={onRestore}
           disabled={applying || (!changed && ops.length === 0)}
         >
-          Restore OSM base
+          Clear all changes
         </button>
         <span className="muted">
-          {changed ? 'unapplied changes' : 'matches the stored ops list'}
+          {changed ? 'Changes have not been applied yet' : 'Map is up to date'}
         </span>
       </div>
-      <p className="muted">
-        Restore clears this list only; press Apply to send <code>ops: []</code>{' '}
-        and rebuild from the untouched OSM base. The live network does not change
-        until then.
-      </p>
     </div>
   )
 }
@@ -550,15 +544,14 @@ export default function Editor({
   return (
     <section className="card editor" aria-label="Network editor">
       <div className="page-heading">
-        <h2>Editor</h2>
+        <h2>Road details</h2>
         <span className="status">
-          {ops.length} staged op{ops.length === 1 ? '' : 's'}
+          {ops.length} pending
         </span>
       </div>
       <p className="muted">
-        Five edit types only: lane count, speed, one-way, turn ban, junction
-        type. Controls stage ops into the list below; nothing touches the
-        network until you press Apply.
+        Select a road or junction on the map, add the corrections you need,
+        then apply them together.
       </p>
 
       {loadError !== null ? (

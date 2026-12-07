@@ -147,15 +147,15 @@ export default function RunPage({ projectId }: RunPageProps) {
   return (
     <section className="card tab-panel" role="tabpanel" aria-label="Run & results">
       <div className="page-heading">
-        <h2>Run &amp; results</h2>
-        {job !== null ? <span className="status">job {job.id}</span> : null}
+        <div>
+          <span className="eyebrow">Step 3 of 4</span>
+          <h2>Run the traffic analysis</h2>
+          <p className="section-intro">
+            Choose a time period, then compare the current setup with an improved plan.
+          </p>
+        </div>
+        {job !== null ? <span className="status-badge">Analysis {job.status}</span> : null}
       </div>
-
-      <p className="muted">
-        Pick a period with complete counts, optionally fix the cycle, then run
-        the before-scenario simulation or the optimizer. Progress streams from{' '}
-        <code>GET /jobs/&#123;id&#125;</code> every 2 s.
-      </p>
 
       {!demandLoaded && demandError === null ? (
         <p className="muted">Loading the stored demand…</p>
@@ -182,7 +182,7 @@ export default function RunPage({ projectId }: RunPageProps) {
       {demand !== null ? (
         <>
           <section className="demand-section" aria-label="Period">
-            <h3>Period</h3>
+            <h3>Choose a time period</h3>
             {options.length === 0 ? (
               <p className="muted">The stored demand lists no periods.</p>
             ) : (
@@ -228,37 +228,37 @@ export default function RunPage({ projectId }: RunPageProps) {
           </section>
 
           <section className="run-controls" aria-label="Run controls">
-            <div className="editor-field cycle-field">
-              <label htmlFor="run-cycle">
-                operator-set cycle — the tool splits it by demand, never changes
-                it
-              </label>
+            <details className="inline-details">
+              <summary>Advanced timing option</summary>
+              <div className="editor-field cycle-field">
+              <label htmlFor="run-cycle">Use a specific signal cycle</label>
               <input
                 id="run-cycle"
                 type="number"
                 min={1}
                 step={1}
                 inputMode="numeric"
-                placeholder="blank = Webster chooses"
+                placeholder="Leave blank for automatic"
                 value={cycleText}
                 disabled={busy}
                 onChange={(event) => setCycleText(event.target.value)}
               />
               <p className="muted">
-                Optional, in seconds (e.g. 180). Blank lets Webster choose the
-                cycle from demand. Applies to <strong>Optimize</strong>; the
-                before-scenario run keeps the network&rsquo;s existing control.
+                Optional, in seconds. Leave blank to let ANDAR calculate a
+                suitable cycle. This only affects the recommended plan.
               </p>
               {cycle.error !== null ? (
                 <p className="warning" role="alert">
                   {cycle.error}
                 </p>
               ) : null}
-            </div>
+              </div>
+            </details>
 
-            <div className="submit-row">
+            <div className="submit-row run-action-row">
               <button
                 type="button"
+                className="button-secondary"
                 onClick={() => void start('simulate')}
                 disabled={selected === '' || busy}
               >
@@ -268,7 +268,7 @@ export default function RunPage({ projectId }: RunPageProps) {
                     Starting…
                   </>
                 ) : (
-                  'Run before-scenario'
+                  'Check current setup'
                 )}
               </button>
               <button
@@ -276,12 +276,12 @@ export default function RunPage({ projectId }: RunPageProps) {
                 onClick={() => void start('optimize')}
                 disabled={selected === '' || busy || cycle.error !== null}
               >
-                Optimize
+                Find a better plan
               </button>
               <span className="muted">
                 {selected === ''
-                  ? 'select a complete period'
-                  : `period ${selected}`}
+                  ? 'Choose a period with complete counts'
+                  : 'Ready to analyze'}
               </span>
             </div>
           </section>

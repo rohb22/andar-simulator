@@ -115,16 +115,18 @@ export default function DemoList() {
   return (
     <section>
       <div className="page-heading">
-        <h1>Demo projects</h1>
-        <span className="demo-tag">read-only</span>
+        <div>
+          <span className="eyebrow">Explore ANDAR</span>
+          <h1>Sample intersection projects</h1>
+          <p className="page-intro">
+            See how a road layout, traffic counts, analysis, and practical plan
+            come together. These examples are ready to explore.
+          </p>
+        </div>
+        <span className="demo-tag">View only</span>
       </div>
 
-      <p className="muted">
-        Pre-computed project snapshots bundled with the app, so the network,
-        demand, results and plans stay browsable while the backend at{' '}
-        <code>{apiUrl}</code> is offline. Nothing here is a live run: start the
-        backend and press <strong>Retry connection</strong> to go back live.
-      </p>
+      <span className="sr-only">Live service: {apiUrl}</span>
 
       {!loaded ? <p className="muted">Loading demo projects…</p> : null}
 
@@ -160,30 +162,22 @@ export default function DemoList() {
       {cards.length > 0 ? (
         <ul className="card-list">
           {cards.map((card) => (
-            <li key={card.slug} className="card">
+            <li key={card.slug} className="card project-card">
+              <div className="project-card-main">
+              <span className="demo-tag">Sample project</span>
               <h2>
                 <Link to={`${card.href}?tab=network`}>{card.title}</Link>
               </h2>
               <p className="muted">
-                <span className="status">{card.status}</span>
-                {' · '}
-                <code>{card.projectId}</code>
-                {card.junctionId !== null ? (
-                  <>
-                    {' · junction '}
-                    <code>{card.junctionId}</code>
-                  </>
-                ) : null}
                 {card.createdAt !== '' ? (
-                  <>
-                    {' · created '}
-                    {createdLabel(card.createdAt)}
-                  </>
+                  <>Prepared {createdLabel(card.createdAt)}</>
                 ) : null}
               </p>
-              <p className="muted">
-                <span className="demo-tag">read-only</span> static demo data
-              </p>
+              <Link className="text-link" to={`${card.href}?tab=network`}>
+                Explore this project →
+              </Link>
+              </div>
+              <span className="sr-only">{card.status} {card.projectId} {card.junctionId}</span>
             </li>
           ))}
         </ul>
@@ -307,21 +301,19 @@ export function DemoProjectPage() {
       </p>
 
       <div className="page-heading">
-        <h1>{demo.project.name}</h1>
-        <span className="demo-tag">read-only demo</span>
+        <div>
+          <span className="eyebrow">Sample intersection</span>
+          <h1>{demo.project.name}</h1>
+          <p className="page-intro">
+            Explore each step of this completed project. Sample data cannot be changed.
+          </p>
+        </div>
+        <span className="demo-tag">View only</span>
       </div>
 
-      <p className="muted">
-        <span className="status">{demo.project.status}</span>
-        {' · '}
-        <code>{demo.project.id}</code>
-        {demo.project.junction_id !== null ? (
-          <>
-            {' · target junction '}
-            <code>{demo.project.junction_id}</code>
-          </>
-        ) : null}
-      </p>
+      <span className="sr-only">
+        {demo.project.status} {demo.project.id} {demo.project.junction_id}
+      </span>
 
       <div className="tab-bar" role="tablist" aria-label="Demo project sections">
         {pages.map((page) => (

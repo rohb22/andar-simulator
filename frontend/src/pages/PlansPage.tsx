@@ -127,23 +127,23 @@ export default function PlansPage({ projectId }: PlansPageProps) {
       aria-label="Plans"
     >
       <div className="page-heading">
-        <h2>Plans</h2>
+        <div>
+          <span className="eyebrow">Step 4 of 4</span>
+          <h2>Recommended traffic plan</h2>
+          <p className="section-intro">
+            Use these instructions as a practical starting point, then validate them on site.
+          </p>
+        </div>
         {cards.length > 0 ? (
           <button
             type="button"
             className="print-button"
             onClick={() => window.print()}
           >
-            Print / Save as PDF
+            Print or save as PDF
           </button>
         ) : null}
       </div>
-
-      <p className="muted plans-hint">
-        The recommended scheme per period, exactly as the backend wrote it:
-        controller timing for a signalized junction, or a hand-held enforcer plan
-        for an unsignalized one. The plan text is never reworded in the browser.
-      </p>
 
       {response !== null ? (
         <div className="simulated-banner" role="note">
@@ -160,8 +160,8 @@ export default function PlansPage({ projectId }: PlansPageProps) {
             <code>&ldquo;{(error as ApiError).message}&rdquo;</code>
           </p>
           <p>
-            Run the optimizer in the <strong>Run &amp; results</strong> tab, then
-            come back here for the recommended plan and its printable export.
+            Go to <strong>Run analysis</strong>, choose a period, and select
+            <strong> Find a better plan</strong>. Your plan will appear here.
           </p>
         </div>
       ) : null}
