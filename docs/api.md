@@ -199,6 +199,16 @@ Switching to the junction already selected is a no-op: nothing is cleared and no
 ### GET /projects/{id}
 `200` → `{"project": Project}` · `404`
 
+### DELETE /projects/{id}
+Deletes one project for good: its database row, its jobs rows, and the whole
+`data/projects/<id>/` folder (osm, net, demand, runs, results). The
+content-hash run cache (`data/cache.db`) is deliberately kept — it is shared
+and harmless.
+
+`204` → no body · `404 NOT_FOUND` for an unknown project ·
+`409 JOB_RUNNING` when a job is queued or running for the project (wait for
+it to finish, or let it fail, before deleting).
+
 ### GET /projects/{id}/network
 Display geometry for the viewer/editor:
 
