@@ -327,76 +327,49 @@ function PeriodResult({ period }: { period: PlanOutput }) {
   const anySpread = bars.some(
     (bar) => bar.before_range !== null || bar.after_range !== null,
   )
+  const improved = period.after.score < period.before.score
 
   return (
     <article className="card result-period" aria-label={period.period_label}>
       <div className="page-heading">
-        <h3>
-          {period.period_label} <code>{period.window}</code>
-        </h3>
-        <span className="badge">{period.kind}</span>
+        <div>
+          <span className="plan-time">{period.window}</span>
+          <h3>{period.period_label}</h3>
+        </div>
+        <span className={improved ? 'decision-pill ready' : 'decision-pill hold'}>
+          {improved ? 'Improved' : 'Current setup is better'}
+        </span>
       </div>
 
-      <p>
-        <strong>{cycleLine(period.plan)}</strong>
-      </p>
-      <p className="muted">
-        {period.plan.phases
-          .map(
-            (phase) =>
-              `${phase.street} green ${phase.green_s} s (left turns ${phase.left_turns})`,
-          )
-          .join(' · ')}{' '}
-        · min green {period.plan.min_green_s} s · max cycle{' '}
-        {period.plan.max_cycle_s} s
-      </p>
-
-      <section className="result-section" aria-label="Before and after">
-        <h4>Before vs. after</h4>
-        <div className="chart-grid">
-          {bars.map((bar) => (
-            <MetricChart key={bar.key} bar={bar} />
-          ))}
+      <div className="result-summary-grid">
+        <div>
+          <span>Average delay</span>
+          <strong>{round2(period.before.avg_delay_s)} → {round2(period.after.avg_delay_s)} sec</strong>
         </div>
-        {anySpread ? null : (
-          <p className="muted">
-            No error bars: this result reports no <code>score_std</code> for the
-            before/after summary.
-          </p>
-        )}
-        <table className="period-table">
-          <thead>
-            <tr>
-              <th scope="col">Metric</th>
-              <th scope="col">Before</th>
-              <th scope="col">After</th>
-            </tr>
-          </thead>
-          <tbody>
-            {bars.map((bar) => (
-              <tr key={bar.key}>
-                <td>
-                  {bar.metric} ({bar.unit})
-                </td>
-                <td>{round2(bar.before)}</td>
-                <td>{round2(bar.after)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="muted">
-          Values are the API&rsquo;s simulated means; they are formatted, never
-          recomputed here.
-        </p>
-      </section>
+        <div>
+          <span>Average queue</span>
+          <strong>{round2(period.before.avg_queue_veh)} → {round2(period.after.avg_queue_veh)} vehicles</strong>
+        </div>
+        <div>
+          <span>Vehicles per hour</span>
+          <strong>{round2(period.before.throughput_vph)} → {round2(period.after.throughput_vph)}</strong>
+        </div>
+      </div>
 
-      <ApproachDelayTable period={period} />
-
-      <ValidationBlock report={period.validation} />
-
-      <AssumptionsList period={period} />
-
-      <CandidateTable period={period} />
+      <details className="result-details">
+        <summary>View charts and technical details</summary>
+        <p><strong>{cycleLine(period.plan)}</strong></p>
+        <section className="result-section" aria-label="Before and after">
+          <div className="chart-grid">
+            {bars.map((bar) => <MetricChart key={bar.key} bar={bar} />)}
+          </div>
+          {anySpread ? null : <p className="muted">Seed variance was not reported for this result.</p>}
+        </section>
+        <ApproachDelayTable period={period} />
+        <ValidationBlock report={period.validation} />
+        <AssumptionsList period={period} />
+        <CandidateTable period={period} />
+      </details>
     </article>
   )
 }
@@ -404,15 +377,15 @@ function PeriodResult({ period }: { period: PlanOutput }) {
 function OptimizeResults({ result }: { result: OptimizeResult }) {
   return (
     <section className="result-section" aria-label="Optimization result">
-      <h3>Optimization result</h3>
-      <p className="muted">
-        {result.periods.length} period
-        {result.periods.length === 1 ? '' : 's'} optimized ·{' '}
-        {result.cache_hits} cached run{result.cache_hits === 1 ? '' : 's'} ·{' '}
-        {result.wall_time_s} s wall time · objective{' '}
-        <code>{result.objective}</code> · weights{' '}
-        <code>{weightsLine(result.weights)}</code>
-      </p>
+      <h3>Results by time period</h3>
+      <details className="result-run-details">
+        <summary>Analysis details</summary>
+        <p>
+          {result.periods.length} periods analyzed · {result.cache_hits} cached
+          runs · {result.wall_time_s} seconds · objective {result.objective} ·
+          weights {weightsLine(result.weights)}
+        </p>
+      </details>
 
       {result.skipped_periods.length > 0 ? (
         <section className="result-section" aria-label="Skipped periods">
@@ -443,11 +416,9 @@ export default function ResultsView({
 }) {
   return (
     <section className="results" aria-label="Results">
-      <div className="simulated-banner" role="note">
-        <strong>Simulated estimates — validate in the field.</strong>{' '}
-        Every number below is SUMO microsimulation output for a typical day of
-        the uploaded counts, not a field measurement.
-      </div>
+      <p className="simulation-note">
+        Simulated estimates based on one typical day. Validate changes on site.
+      </p>
 
       {isOptimizeResult(result) ? (
         <OptimizeResults result={result} />

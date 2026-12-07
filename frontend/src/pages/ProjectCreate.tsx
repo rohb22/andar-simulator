@@ -8,7 +8,7 @@
  */
 
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import {
   createProject,
@@ -83,102 +83,108 @@ export default function ProjectCreate() {
   }
 
   return (
-    <section>
-      <h1>New project</h1>
-      <p className="muted">
-        One project is one intersection (or a small cluster). The network is
-        built from OpenStreetMap; you can review and correct it on the next
-        page.
+    <section className="create-page">
+      <p className="back-link"><Link to="/">← Back to projects</Link></p>
+      <span className="eyebrow">New intersection</span>
+      <h1>Create a project</h1>
+      <p className="page-intro">
+        Name the intersection and select a small area around it. You’ll review
+        the road layout before adding any traffic counts.
       </p>
 
       <form onSubmit={handleSubmit} className="create-form">
-        <div className="field">
-          <label htmlFor="project-name">Project name</label>
-          <input
-            id="project-name"
-            type="text"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="e.g. National Ave x Tupi St"
-            autoComplete="off"
-          />
-          <p className="muted">Use the real intersection name — it goes on the plan.</p>
-        </div>
-
-        <fieldset className="field">
-          <legend>Network source</legend>
-          <label className="radio-row">
-            <input
-              type="radio"
-              name="create-mode"
-              value="map"
-              checked={mode === 'map'}
-              onChange={() => changeMode('map')}
-            />
-            Draw area on map
-          </label>
-          <label className="radio-row">
-            <input
-              type="radio"
-              name="create-mode"
-              value="file"
-              checked={mode === 'file'}
-              onChange={() => changeMode('file')}
-            />
-            Upload OSM file
-          </label>
-        </fieldset>
-
-        {mode === 'map' ? (
+        <section className="form-section">
+          <div className="section-number" aria-hidden="true">1</div>
           <div className="field">
-            <MapPicker onChange={setBbox} />
-            {bbox === null ? (
-              <p className="muted">
-                The area is fetched from OpenStreetMap with Overpass, so the
-                backend needs internet access. Keep it tight around the junction.
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <div className="field">
-            <label htmlFor="osm-file">OSM file (.osm, .osm.xml)</label>
+            <label htmlFor="project-name">What should we call this intersection?</label>
             <input
-              id="osm-file"
-              type="file"
-              accept=".osm,.osm.xml,.xml"
-              onChange={(event) => setOsmFile(event.target.files?.[0] ?? null)}
+              id="project-name"
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="e.g. National Avenue and Tupi Street"
+              autoComplete="off"
             />
-            <p className="muted">
-              {osmFile !== null
-                ? `Selected: ${osmFile.name}`
-                : 'An OSM XML export of the intersection area. Use this when Overpass is unavailable.'}
-            </p>
+            <p className="field-help">Use a familiar local name. It will appear on the final plan.</p>
           </div>
-        )}
+        </section>
+
+        <section className="form-section">
+          <div className="section-number" aria-hidden="true">2</div>
+          <div className="form-section-content">
+            <fieldset className="field">
+              <legend>How would you like to add the road layout?</legend>
+              <div className="choice-grid">
+                <label className={mode === 'map' ? 'choice-card selected' : 'choice-card'}>
+                  <input
+                    type="radio"
+                    name="create-mode"
+                    value="map"
+                    checked={mode === 'map'}
+                    onChange={() => changeMode('map')}
+                  />
+                  <span><strong>Select on a map</strong><small>Recommended for most users</small></span>
+                </label>
+                <label className={mode === 'file' ? 'choice-card selected' : 'choice-card'}>
+                  <input
+                    type="radio"
+                    name="create-mode"
+                    value="file"
+                    checked={mode === 'file'}
+                    onChange={() => changeMode('file')}
+                  />
+                  <span><strong>Upload an OSM file</strong><small>For users with an existing map file</small></span>
+                </label>
+              </div>
+            </fieldset>
+
+            {mode === 'map' ? (
+              <div className="field">
+                <div className="instruction-strip">
+                  Click one corner of the intersection, then click the opposite corner.
+                </div>
+                <MapPicker onChange={setBbox} />
+                {bbox === null ? (
+                  <p className="field-help">
+                    Keep the box close to one intersection for faster, clearer results.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="field">
+                <label htmlFor="osm-file">Choose an OpenStreetMap file</label>
+                <input
+                  id="osm-file"
+                  type="file"
+                  accept=".osm,.osm.xml,.xml"
+                  onChange={(event) => setOsmFile(event.target.files?.[0] ?? null)}
+                />
+                <p className="field-help">
+                  {osmFile !== null ? `Selected: ${osmFile.name}` : 'Accepted formats: .osm, .osm.xml, or .xml'}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
 
         <ErrorNote error={error} title="Could not create the project" />
 
-        <div className="submit-row">
+        <div className="submit-row form-submit">
           <button type="submit" disabled={!canSubmit} aria-busy={submitting}>
             {submitting ? (
-              <>
-                <span className="spinner" aria-hidden="true" />
-                Creating project…
-              </>
+              <><span className="spinner" aria-hidden="true" />Creating project…</>
             ) : (
-              'Create project'
+              'Create and review intersection'
             )}
           </button>
           {mode === 'map' && bbox === null ? (
-            <span className="muted">Draw a two-click area on the map first.</span>
+            <span className="muted">Select an area on the map to continue.</span>
           ) : null}
           {mode === 'map' && bbox !== null && !bboxOk ? (
-            <span className="muted">
-              Shrink the selection to 0.5 km² or less.
-            </span>
+            <span className="muted">Make the selected area 0.5 km² or smaller.</span>
           ) : null}
           {name.trim() === '' ? (
-            <span className="muted">Enter a project name.</span>
+            <span className="muted">Add a project name to continue.</span>
           ) : null}
         </div>
       </form>

@@ -26,6 +26,7 @@ from app.api import demand as demand_api
 from app.api import edits as edits_api
 from app.api import jobs as jobs_api
 from app.api import network as network_api
+from app.api import phases as phases_api
 from app.api import projects as projects_api
 from app.api import results as results_api
 from app.jobs import runner as job_runner
@@ -167,6 +168,7 @@ def health() -> HealthResponse:
 # so every route is exactly the path in docs/api.md.
 app.include_router(projects_api.router)
 app.include_router(network_api.router)
+app.include_router(phases_api.router)
 app.include_router(edits_api.router)
 app.include_router(demand_api.router)
 # Jobs (simulate/optimize/polling); results/plans read what a finished job stored.

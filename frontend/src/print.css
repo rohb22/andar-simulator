@@ -62,6 +62,33 @@
     page-break-inside: avoid;
   }
 
+  .operational-plan-card {
+    border: 1px solid #444;
+    padding: 6mm;
+    margin: 0 0 8mm;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .plan-technical,
+  .plan-summary,
+  .simulation-note {
+    display: none !important;
+  }
+
+  .enforcer-step {
+    min-height: 0;
+    padding: 3mm;
+    border: 1px solid #777;
+    background: #fff;
+  }
+
+  .step-number {
+    color: #000;
+    background: #fff;
+    border: 1px solid #333;
+  }
+
   .plan-card:last-child {
     margin-bottom: 0;
   }

@@ -249,19 +249,20 @@ export default function DemandPage({ projectId }: DemandPageProps) {
   return (
     <section className="card tab-panel" role="tabpanel" aria-label="Demand">
       <div className="page-heading">
-        <h2>Demand</h2>
+        <div>
+          <span className="eyebrow">Step 2 of 4</span>
+          <h2>Add traffic counts</h2>
+          <p className="section-intro">
+            Upload one typical day of vehicle counts. We’ll check the file before replacing anything.
+          </p>
+        </div>
         {summary !== null ? (
           <span className="badge">{formatLabel(summary.format)}</span>
         ) : null}
       </div>
-      <p className="muted">
-        One typical day of counts, split into the four time-of-day periods. The
-        backend decides the CSV schema from its header; anything it has to infer
-        is listed below as <strong>assumed</strong> — never silently.
-      </p>
-
-      <section className="demand-section" aria-label="CSV templates">
-        <h3>Start from a template</h3>
+      <details className="template-panel demand-section">
+        <summary>Need a spreadsheet template?</summary>
+        <p className="muted">Choose the template that best matches the counts you have.</p>
         <ul className="template-links">
           {CSV_TEMPLATES.map((template) => (
             <li key={template.id}>
@@ -276,11 +277,11 @@ export default function DemandPage({ projectId }: DemandPageProps) {
             </li>
           ))}
         </ul>
-      </section>
+      </details>
 
       <form className="demand-upload" onSubmit={upload}>
         <div className="field">
-          <label htmlFor="demand-csv">Counts CSV</label>
+          <label htmlFor="demand-csv">Choose your traffic counts file</label>
           <input
             id="demand-csv"
             type="file"
@@ -288,8 +289,8 @@ export default function DemandPage({ projectId }: DemandPageProps) {
             onChange={pickFile}
           />
           <p className="muted">
-            The file is only read when you upload it. Times are a typical day
-            (there is no date column).
+            CSV files only. Your existing counts stay unchanged if the new file
+            has an error.
           </p>
         </div>
         <div className="submit-row">
@@ -300,7 +301,7 @@ export default function DemandPage({ projectId }: DemandPageProps) {
                 Uploading…
               </>
             ) : (
-              'Upload counts'
+              'Check and upload counts'
             )}
           </button>
           {file !== null ? <span className="muted">{file.name}</span> : null}
@@ -311,7 +312,7 @@ export default function DemandPage({ projectId }: DemandPageProps) {
         <div className="error-note" role="alert">
           <p>
             <strong>
-              The backend rejected this CSV — every row error, verbatim
+              We found problems in this file
             </strong>
           </p>
           <table className="error-table">
@@ -419,7 +420,7 @@ export default function DemandPage({ projectId }: DemandPageProps) {
       {summary !== null ? (
         <>
           <section className="demand-section" aria-label="Stored demand">
-            <h3>Stored demand</h3>
+            <h3>Counts ready for analysis</h3>
             <p className="muted">
               {(summary.intersection_id ?? 'no intersection id') +
                 ' · classes present: '}
@@ -460,10 +461,6 @@ export default function DemandPage({ projectId }: DemandPageProps) {
                 })}
               </tbody>
             </table>
-            <p className="muted">
-              Status and covered minutes are the API&rsquo;s own numbers, not
-              recomputed here.
-            </p>
           </section>
 
           {summary.periods.some(

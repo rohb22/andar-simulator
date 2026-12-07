@@ -116,10 +116,10 @@ describe('readonlyPages', () => {
       'plans',
     ])
     expect(readonlyPages('offline').map((page) => page.label)).toEqual([
-      'Network',
-      'Demand',
-      'Run & results',
-      'Plans',
+      'Review intersection',
+      'Traffic counts',
+      'Analysis results',
+      'Traffic plan',
     ])
   })
 

@@ -134,10 +134,10 @@ export interface ReadonlyPage {
 
 /** The four project tabs, mirrors of `App.tsx`'s live tab list. */
 const PAGES: ReadonlyArray<{ id: DemoPageId; label: string }> = [
-  { id: 'network', label: 'Network' },
-  { id: 'demand', label: 'Demand' },
-  { id: 'run', label: 'Run & results' },
-  { id: 'plans', label: 'Plans' },
+  { id: 'network', label: 'Review intersection' },
+  { id: 'demand', label: 'Traffic counts' },
+  { id: 'run', label: 'Analysis results' },
+  { id: 'plans', label: 'Traffic plan' },
 ]
 
 /**

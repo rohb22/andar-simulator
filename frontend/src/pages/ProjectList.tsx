@@ -42,11 +42,18 @@ export default function ProjectList() {
   const backendUnreachable = error instanceof ApiError && error.code === 'NETWORK'
 
   return (
-    <section>
-      <div className="page-heading">
-        <h1>Projects</h1>
+    <section className="projects-page">
+      <div className="page-heading page-heading-hero">
+        <div>
+          <span className="eyebrow">Your workspace</span>
+          <h1>Intersection projects</h1>
+          <p className="page-intro">
+            Review traffic, test improvements, and create a practical plan for
+            one intersection at a time.
+          </p>
+        </div>
         <Link className="button-link" to="/new">
-          New project
+          + Start a new project
         </Link>
       </div>
 
@@ -69,40 +76,35 @@ export default function ProjectList() {
       ) : null}
 
       {projects !== null && projects.length === 0 ? (
-        <p>
-          No projects yet. <Link to="/new">Create the first one</Link>.
-        </p>
+        <div className="empty-state">
+          <div className="empty-state-icon" aria-hidden="true">＋</div>
+          <h2>Start with your first intersection</h2>
+          <p>Choose a small area on the map, then add traffic counts when you’re ready.</p>
+          <Link className="button-link" to="/new">Create your first project</Link>
+        </div>
       ) : null}
 
       {projects !== null && projects.length > 0 ? (
         <ul className="card-list">
           {projects.map((project) => (
-            <li key={project.id} className="card">
-              <h2>
-                <Link
-                  to={`/p/${encodeURIComponent(project.id)}?tab=network`}
-                >
-                  {project.name}
+            <li key={project.id} className="card project-card">
+              <div className="project-card-main">
+                <span className="status-badge">{project.status}</span>
+                <h2>
+                  <Link to={`/p/${encodeURIComponent(project.id)}?tab=network`}>
+                    {project.name}
+                  </Link>
+                </h2>
+                <p className="muted">Created {createdLabel(project.created_at)}</p>
+                <Link className="text-link" to={`/p/${encodeURIComponent(project.id)}?tab=network`}>
+                  Continue project →
                 </Link>
-              </h2>
-              <p className="muted">
-                <span className="status">{project.status}</span>
-                {' · created '}
-                {createdLabel(project.created_at)}
-                {' · '}
-                <code>{project.id}</code>
-                {project.junction_id !== null ? (
-                  <>
-                    {' · junction '}
-                    <code>{project.junction_id}</code>
-                  </>
-                ) : null}
-              </p>
+              </div>
               <div className="card-actions">
                 <ConfirmDelete
                   projectId={project.id}
                   projectName={project.name}
-                  label="Delete"
+                  label="Delete project"
                   onDeleted={() => setReloadToken((token) => token + 1)}
                 />
               </div>
