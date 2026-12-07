@@ -1,0 +1,17 @@
+intersection_id,approach,turn,time_start,time_end,vehicle_class,count
+fixture-crossing,N,T,07:00,08:00,car,150
+fixture-crossing,N,T,07:00,08:00,motorcycle,50
+fixture-crossing,N,L,07:00,08:00,car,50
+fixture-crossing,N,R,07:00,08:00,car,50
+fixture-crossing,E,T,07:00,08:00,car,100
+fixture-crossing,E,T,07:00,08:00,motorcycle,30
+fixture-crossing,E,L,07:00,08:00,car,20
+fixture-crossing,E,R,07:00,08:00,car,30
+fixture-crossing,S,T,07:00,08:00,car,100
+fixture-crossing,S,T,07:00,08:00,motorcycle,30
+fixture-crossing,S,L,07:00,08:00,car,20
+fixture-crossing,S,R,07:00,08:00,car,30
+fixture-crossing,W,T,07:00,08:00,car,100
+fixture-crossing,W,T,07:00,08:00,motorcycle,30
+fixture-crossing,W,L,07:00,08:00,car,20
+fixture-crossing,W,R,07:00,08:00,car,30
