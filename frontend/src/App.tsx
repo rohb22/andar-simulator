@@ -1,14 +1,19 @@
 /**
- * App shell and routes (Task 4.2):
+ * App shell and routes (Task 4.2, demo fallback Task 4.8):
  *
- *   /            ProjectList
- *   /new         ProjectCreate
- *   /p/:id       ProjectPage — four tab shells (?tab=network|demand|run|plans)
- *   *            not found
+ *   live:    /            ProjectList
+ *            /new         ProjectCreate
+ *            /p/:id       ProjectPage — four tabs (?tab=network|demand|run|plans)
+ *   offline: /            DemoList — read-only /demo/index.json projects
+ *            /new, /p/*   DemoBlocked (needs the backend)
+ *   always:  /demo/:slug  one read-only demo project
+ *            *            not found
  *
- * The tab content is filled by Tasks 4.3–4.7. No page recomputes API results
- * client-side, and every screen carries the "simulated estimates" reminder
- * (AGENTS.md §9/§10).
+ * A `/health` probe with a 3 s deadline (Task 4.8) decides live vs. offline.
+ * Offline shows the global "Backend offline — demo mode (read-only)" banner
+ * with a retry button; the UI never goes blank (AGENTS.md §11). No page
+ * recomputes API results client-side, and every screen carries the
+ * "simulated estimates" reminder (AGENTS.md §9/§10).
  */
 
 import { useEffect, useState } from 'react'
@@ -26,6 +31,9 @@ import {
 import { getProject, switchJunction } from './api/client'
 import type { JunctionCandidate, Project } from './api/types'
 import ErrorNote from './components/ErrorNote'
+import { DemoProvider, useDemoMode } from './demo/DemoProvider'
+import { READ_ONLY_BANNER } from './lib/demoMode'
+import DemoList, { DemoBlocked, DemoProjectPage } from './pages/DemoList'
 import DemandPage from './pages/DemandPage'
 import NetworkPage from './pages/NetworkPage'
 import PlansPage from './pages/PlansPage'
@@ -252,7 +260,46 @@ function NotFound() {
   )
 }
 
+/** Task 4.8: visible while the initial `/health` probe is in flight. */
+function CheckingBackend() {
+  const { apiUrl } = useDemoMode()
+
+  return (
+    <section>
+      <h1>Checking the backend…</h1>
+      <p className="muted">
+        Waiting up to 3 seconds for <code>{apiUrl}/health</code>. If it does not
+        answer, the app switches to read-only demo mode — it never shows a blank
+        screen.
+      </p>
+    </section>
+  )
+}
+
+/** The global offline banner: honest state, one retry, always on screen. */
+function OfflineBanner() {
+  const { lastError, retry, retrying, apiUrl } = useDemoMode()
+  const detail =
+    lastError instanceof Error ? lastError.message : String(lastError ?? '')
+
+  return (
+    <div className="demo-banner" role="alert">
+      <div className="demo-banner-text">
+        <strong>{READ_ONLY_BANNER}</strong>{' '}
+        Every screen below is static demo data; nothing can be created, edited or
+        simulated until the backend answers. Backend: <code>{apiUrl}</code>.
+        {detail !== '' ? <span className="muted"> {detail}</span> : null}
+      </div>
+      <button type="button" onClick={retry} disabled={retrying}>
+        {retrying ? 'Checking…' : 'Retry connection'}
+      </button>
+    </div>
+  )
+}
+
 function AppShell() {
+  const { state, online } = useDemoMode()
+
   return (
     <main>
       <header className="app-nav">
@@ -265,12 +312,36 @@ function AppShell() {
         <NavLink to="/new">New project</NavLink>
       </header>
 
-      <Routes>
-        <Route path="/" element={<ProjectList />} />
-        <Route path="/new" element={<ProjectCreate />} />
-        <Route path="/p/:id" element={<ProjectPage />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      {state === 'offline' ? <OfflineBanner /> : null}
+
+      {state === 'checking' ? (
+        <Routes>
+          <Route path="/demo/:slug" element={<DemoProjectPage />} />
+          <Route path="*" element={<CheckingBackend />} />
+        </Routes>
+      ) : online ? (
+        <Routes>
+          <Route path="/" element={<ProjectList />} />
+          <Route path="/new" element={<ProjectCreate />} />
+          <Route path="/p/:id" element={<ProjectPage />} />
+          <Route path="/demo/:slug" element={<DemoProjectPage />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      ) : (
+        <Routes>
+          <Route path="/" element={<DemoList />} />
+          <Route
+            path="/new"
+            element={<DemoBlocked action="create a project" />}
+          />
+          <Route
+            path="/p/:id"
+            element={<DemoBlocked action="open a live project" />}
+          />
+          <Route path="/demo/:slug" element={<DemoProjectPage />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      )}
 
       <footer className="app-footer">
         <p>
@@ -289,7 +360,9 @@ function AppShell() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AppShell />
+      <DemoProvider>
+        <AppShell />
+      </DemoProvider>
     </BrowserRouter>
   )
 }

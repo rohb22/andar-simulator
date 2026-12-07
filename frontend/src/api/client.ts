@@ -243,8 +243,8 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
-function get<T>(path: string): Promise<T> {
-  return call<T>(path, { method: 'GET' })
+function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return call<T>(path, signal === undefined ? { method: 'GET' } : { method: 'GET', signal })
 }
 
 function sendJson<T>(method: 'POST', path: string, payload: unknown): Promise<T> {
@@ -298,9 +298,13 @@ export function demandFormData(
 
 // --- Endpoints (docs/api.md) -------------------------------------------------
 
-/** GET /health */
-export function health(): Promise<HealthResponse> {
-  return get<HealthResponse>('/health')
+/**
+ * GET /health. The optional `signal` lets the app probe the backend with a
+ * short timeout (Task 4.8): the abort surfaces as the usual `NETWORK`
+ * `ApiError`, so "did not answer in time" is handled like "unreachable".
+ */
+export function health(signal?: AbortSignal): Promise<HealthResponse> {
+  return get<HealthResponse>('/health', signal)
 }
 
 /** POST /projects (JSON body, bbox → backend fetches OSM via Overpass). */

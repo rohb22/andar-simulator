@@ -878,3 +878,75 @@ fieldset.field {
 .print-button {
   flex: none;
 }
+
+/* --- Demo mode (Task 4.8, AGENTS.md §11) ------------------------------------ */
+
+/* The global "backend offline" banner: amber, always on screen, never blank. */
+.demo-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #9a6700;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 0 0 16px;
+  background: rgba(154, 103, 0, 0.1);
+  font-size: 14px;
+}
+
+.demo-banner strong {
+  color: #9a6700;
+}
+
+.demo-banner-text {
+  flex: 1 1 320px;
+}
+
+.demo-banner button {
+  flex: 0 0 auto;
+}
+
+/* The "read-only" pill on demo cards and pages. */
+.demo-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+/* The per-tab "Read-only demo" strip, quieter than the global banner. */
+.demo-note {
+  border-left: 3px solid #9a6700;
+  background: rgba(154, 103, 0, 0.08);
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+
+/* Disabled demo actions: the wrapper carries the tooltip for the button. */
+.demo-disabled-action {
+  display: inline-block;
+  cursor: not-allowed;
+}
+
+.demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .demo-banner strong,
+  .demo-note {
+    color: #e3b341;
+  }
+}
+
