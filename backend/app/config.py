@@ -46,6 +46,22 @@ MAX_CANDIDATES = 40
 # value as max(1, min(os.cpu_count() - 1, MAX_WORKERS)).
 MAX_WORKERS = 4
 
+# Overpass API endpoint used by the bbox route of POST /projects (Task 3.3).
+# Free and key-less, but a shared best-effort service (AGENTS §11).
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Largest bbox one project may cover, square kilometres (docs/api.md: this tool
+# models ONE intersection, so a bigger box is rejected as AREA_TOO_LARGE).
+OVERPASS_MAX_AREA_KM2 = 0.5
+# Seconds to wait before each Overpass retry: 2 waits -> 3 attempts in total.
+OVERPASS_RETRY_BACKOFF_S = [5, 15]
+# Hard timeout per Overpass attempt, seconds (the query itself asks for 90 s).
+OVERPASS_TIMEOUT_S = 90
+# Junction points returned by POST /projects: the chosen one plus alternatives.
+JUNCTION_CANDIDATES_MAX = 5
+# Incoming arms a node needs to count as an intersection; a dead end has 1 and
+# can never be a target junction (Task 3.3).
+JUNCTION_MIN_INCOMING = 2
+
 # Time-of-day periods the scheme is optimized for: (id, label, start HH:MM,
 # end HH:MM). Counts bins are assigned whole to the period overlapping most of
 # the bin (docs/tasks/phase-2.md Task 2.2).
