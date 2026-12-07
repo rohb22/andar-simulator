@@ -41,11 +41,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from app.sim.network import (
-    UTurnNotSupported,
-    approach_label_or_none,
-    classify_turn,
+from app.sim.curation import (
+    Arm,
+    Intersection,
+    arms as curated_arms,
+    default_intersection,
+    movements as curated_movements,
 )
+from app.sim.network import approach_label_or_none, junction_movements
 
 # The plan lives next to the built network (docs/api.md).
 PHASES_REL = Path("net") / "phases.json"
@@ -150,45 +153,17 @@ def _ordered_approaches(node) -> list[tuple[str, str | None]]:
 def _movements_by_edge(net, junction_id: str) -> dict[str, list[Movement]]:
     """The real L/T/R movements of each approach edge, in canonical order.
 
-    Read straight from ``Node.getConnections()`` (not from a label-keyed
-    helper), so an arm without a compass label still gets its movements.
-    Duplicate lane-to-lane connections collapse to one ``(from, to)`` pair;
-    internal edges and U-turns are skipped.
+    Read straight from the junction's connections (`network.junction_movements`),
+    not from a label-keyed helper, so an arm without a compass label still gets
+    its movements. Duplicate lane-to-lane connections collapse to one
+    ``(from, to)`` pair; internal edges and U-turns are skipped.
     """
-    node = _node(net, junction_id)
-    collected: dict[str, dict[Movement, str]] = {}
-
-    for connection in node.getConnections():
-        from_edge = connection.getFrom()
-        to_edge = connection.getTo()
-        if from_edge.getID().startswith(":") or to_edge.getID().startswith(":"):
-            continue
-
-        movement = (from_edge.getID(), to_edge.getID())
-        existing = collected.setdefault(movement[0], {})
-        if movement in existing:
-            continue
-
-        try:
-            turn = classify_turn(net, from_edge, to_edge)
-        except UTurnNotSupported:
-            # U-turns are not part of the model (docs/tasks/phase-1.md).
-            continue
-        existing[movement] = turn
-
-    return {
-        edge_id: [
-            movement
-            for movement, _turn in sorted(
-                turns.items(),
-                key=lambda item: (
-                    TURN_ORDER.get(item[1], len(TURN_ORDER)),
-                    item[0][1],
-                ),
-            )
-        ]
-        for edge_id, turns in collected.items()
-    }
+    collected: dict[str, list[Movement]] = {}
+    for movement in junction_movements(net, junction_id):
+        collected.setdefault(movement.from_edge_id, []).append(
+            (movement.from_edge_id, movement.to_edge_id)
+        )
+    return collected
 
 
 def _ordered_movements(
@@ -214,41 +189,79 @@ def _format_valid_movements(movements: list[Movement]) -> str:
 # --- Defaults ---------------------------------------------------------------
 
 
-def default_phases(net, junction_id: str) -> PhasePlan:
-    """One phase per incoming edge that has at least one real movement.
+def _arm_order_key(arm: Arm) -> tuple[int, str]:
+    """Natural arm order: N, E, S, W, then diagonal/unlabelled, then edge id."""
+    return (
+        LABEL_ORDER.get(arm.from_label, len(LABEL_ORDER))
+        if arm.from_label is not None
+        else len(LABEL_ORDER),
+        arm.edge_id,
+    )
 
-    An unlabelled arm (diagonal/unreadable geometry) is a phase as well; it is
-    named ``"Arm <edge-id>"``. Arms with no real movements get no phase (a
-    green light would have nothing to serve) and are noted in ``warnings``.
+
+def _naming_warning(arm: Arm) -> str:
+    """The plain note shown when an arm's phase needs the edge-id fallback."""
+    if arm.from_label is None:
+        return (
+            f"approach {arm.edge_id} has no compass label (diagonal or "
+            f"unreadable arm) — its phase is named 'Arm {arm.edge_id}'"
+        )
+    return (
+        f"approach {arm.edge_id} shares compass label {arm.from_label} with "
+        f"another approach — its phase is named 'Arm {arm.edge_id}'"
+    )
+
+
+def phases_from_curation(
+    document: Intersection, net
+) -> tuple[list[Phase], list[str]]:
+    """One phase per kept entering arm: curated names, curated order.
+
+    A phase name is the curation name when the human set one, else the compass
+    label when it is unambiguous (``"Northbound"``), else ``"Arm <edge-id>"``
+    with a naming warning. Arms with no real movement toward a kept exit get no
+    phase (a green light would have nothing to serve); ``plan_from_phases``
+    reports that. ``phase_order`` decides the leading arms; unlisted arms keep
+    their natural N/E/S/W-then-edge-id order after them.
     """
-    node = _node(net, junction_id)
-    approaches = _ordered_approaches(node)
-    # Uniqueness is decided over every incoming edge, including arms that end
-    # up without a phase: a label shared with any arm is ambiguous.
-    label_counts = Counter(label for _edge_id, label in approaches if label)
-    by_edge = _movements_by_edge(net, junction_id)
+    entering = [arm for arm in curated_arms(document, net) if arm.role == "entering"]
+    by_edge = {arm.edge_id: arm for arm in entering}
+
+    movements_by_edge: dict[str, list[Movement]] = {}
+    for movement in curated_movements(document, net):
+        movements_by_edge.setdefault(movement.from_edge_id, []).append(
+            (movement.from_edge_id, movement.to_edge_id)
+        )
+
+    label_counts = Counter(arm.from_label for arm in entering if arm.from_label)
+    ordered: list[Arm] = []
+    listed: set[str] = set()
+    for edge_id in document.phase_order:
+        if edge_id in by_edge and edge_id not in listed:
+            ordered.append(by_edge[edge_id])
+            listed.add(edge_id)
+    ordered.extend(
+        sorted(
+            (arm for arm in entering if arm.edge_id not in listed),
+            key=_arm_order_key,
+        )
+    )
 
     phases: list[Phase] = []
-    naming_warnings: list[str] = []
-    for edge_id, label in approaches:
-        movements = by_edge.get(edge_id)
+    warnings: list[str] = []
+    for arm in ordered:
+        movements = movements_by_edge.get(arm.edge_id)
         if not movements:
             continue
 
-        if label is not None and label_counts[label] == 1:
-            name = COMPASS_NAMES[label]
-        else:
-            name = f"Arm {edge_id}"
-            if label is None:
-                naming_warnings.append(
-                    f"approach {edge_id} has no compass label (diagonal or "
-                    f"unreadable arm) — its phase is named 'Arm {edge_id}'"
-                )
+        name = (arm.name or "").strip() or None
+        if name is None:
+            label = arm.from_label
+            if label is not None and label_counts[label] == 1:
+                name = COMPASS_NAMES[label]
             else:
-                naming_warnings.append(
-                    f"approach {edge_id} shares compass label {label} with "
-                    f"another approach — its phase is named 'Arm {edge_id}'"
-                )
+                name = f"Arm {arm.edge_id}"
+                warnings.append(_naming_warning(arm))
 
         phases.append(
             Phase(
@@ -258,7 +271,28 @@ def default_phases(net, junction_id: str) -> PhasePlan:
             )
         )
 
-    plan = plan_from_phases(net, junction_id, phases, source="default")
+    return phases, warnings
+
+
+def default_phases(
+    net, junction_id: str, document: Intersection | None = None
+) -> PhasePlan:
+    """One phase per kept entering arm of the curated intersection.
+
+    With no stored curation (`document` ``None``) the default curation of
+    `junction_id` is used: every incoming edge that has at least one movement
+    toward a kept exit becomes a phase, named by compass label or
+    ``"Arm <edge-id>"``. Arms with no real movements get no phase (a green light
+    would have nothing to serve) and are noted in ``warnings``.
+    """
+    _node(net, junction_id)  # the plain error for an unknown junction
+    if document is None:
+        document = default_intersection(net, center_junctions=junction_id)
+
+    phases, naming_warnings = phases_from_curation(document, net)
+    plan = plan_from_phases(
+        net, junction_id, phases, source="default", document=document
+    )
     return PhasePlan(
         phases=plan.phases,
         unassigned=plan.unassigned,
@@ -272,17 +306,32 @@ def plan_from_phases(
     junction_id: str,
     phases: list[Phase] | tuple[Phase, ...],
     source: Literal["stored", "default"] = "stored",
+    document: Intersection | None = None,
 ) -> PhasePlan:
     """Attach the leftovers and warnings to an already-valid phase list.
 
     Also used for the default plan, so ``unassigned``/``warnings`` have one
     definition everywhere. Movements listed in no phase are reported (and are
     never green); an approach with no real movements, or whose movements are
-    all unassigned, is noted in ``warnings``.
+    all unassigned, is noted in ``warnings``. With a curated `document`, only
+    its kept entering arms and movements are considered — an excluded or
+    internal edge is never reported, never green (Task C.1).
     """
-    node = _node(net, junction_id)
-    approaches = _ordered_approaches(node)
-    by_edge = _movements_by_edge(net, junction_id)
+    if document is None:
+        node = _node(net, junction_id)
+        approaches = _ordered_approaches(node)
+        by_edge = _movements_by_edge(net, junction_id)
+    else:
+        entering = sorted(
+            (arm for arm in curated_arms(document, net) if arm.role == "entering"),
+            key=_arm_order_key,
+        )
+        approaches = [(arm.edge_id, arm.from_label) for arm in entering]
+        by_edge = {}
+        for movement in curated_movements(document, net):
+            by_edge.setdefault(movement.from_edge_id, []).append(
+                (movement.from_edge_id, movement.to_edge_id)
+            )
 
     assigned = {movement for phase in phases for movement in phase.movements}
     unassigned = [

@@ -75,6 +75,19 @@ class TurnPair:
     to_label: str
 
 
+@dataclass(frozen=True)
+class Movement:
+    """One real movement, addressed by edge ids only (no compass label needed).
+
+    This is the curation/phases view of a junction: a diagonal arm has real
+    movements even though it has no compass label, and a human names it.
+    """
+
+    from_edge_id: str
+    turn: str
+    to_edge_id: str
+
+
 def load_net(net_path) -> sumolib.net.Net:
     """Read a `.net.xml` with connections and traffic-light programs loaded."""
     return sumolib.net.readNet(str(net_path), withConnections=True, withPrograms=True)
@@ -298,6 +311,45 @@ def turn_pairs(net: sumolib.net.Net, junction_id: str) -> list[TurnPair]:
             p.to_edge_id,
         ),
     )
+
+
+def junction_movements(
+    net: sumolib.net.Net, junction_id: str
+) -> list[Movement]:
+    """Every real ``(from edge, turn, to edge)`` movement at `junction_id`.
+
+    The label-free sibling of `turn_pairs`: it never asks for a compass label,
+    so a diagonal arm still gets its movements (curation names the arm). U-turns
+    are skipped and internal ``:``-prefixed edges are ignored. One physical
+    movement with several lane-to-lane connections is de-duplicated.
+    """
+    node = _require_junction(net, junction_id)
+    seen: set[tuple[str, str]] = set()
+    movements: list[Movement] = []
+
+    for connection in node.getConnections():
+        from_edge = connection.getFrom()
+        to_edge = connection.getTo()
+        if from_edge.getID().startswith(":") or to_edge.getID().startswith(":"):
+            continue
+        key = (from_edge.getID(), to_edge.getID())
+        if key in seen:
+            continue
+        try:
+            turn = classify_turn(net, from_edge, to_edge)
+        except UTurnNotSupported:
+            continue
+        seen.add(key)
+        movements.append(Movement(key[0], turn, key[1]))
+
+    movements.sort(
+        key=lambda movement: (
+            movement.from_edge_id,
+            _TURN_ORDER.get(movement.turn, len(_TURN_ORDER)),
+            movement.to_edge_id,
+        )
+    )
+    return movements
 
 
 def turns_by_approach(net: sumolib.net.Net, junction_id: str) -> dict[str, set[str]]:
