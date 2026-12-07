@@ -34,7 +34,6 @@ import type { JunctionCandidate, Project } from './api/types'
 import ConfirmDelete from './components/ConfirmDelete'
 import ErrorNote from './components/ErrorNote'
 import { DemoProvider, useDemoMode } from './demo/DemoProvider'
-import { READ_ONLY_BANNER } from './lib/demoMode'
 import DemoList, { DemoBlocked, DemoProjectPage } from './pages/DemoList'
 import DemandPage from './pages/DemandPage'
 import NetworkPage from './pages/NetworkPage'
@@ -305,10 +304,10 @@ function OfflineBanner() {
     lastError instanceof Error ? lastError.message : String(lastError ?? '')
 
   return (
-    <div className="demo-banner" role="alert">
+    <div className="demo-banner" role="status">
       <div className="demo-banner-text">
-        <strong>{READ_ONLY_BANNER}</strong>
-        <span>You can explore sample projects, but editing and new analyses are temporarily unavailable.</span>
+        <strong>Sample mode</strong>
+        <span>You’re viewing ready-made examples. Live editing is unavailable.</span>
         <span className="sr-only">Backend: {apiUrl}. {detail}</span>
       </div>
       <button type="button" onClick={retry} disabled={retrying}>
@@ -370,12 +369,8 @@ function AppShell() {
 
       <footer className="app-footer">
         <p>
-          <strong>ANDAR provides simulated estimates, not field measurements.</strong>
-        </p>
-        <p>
-          Always validate recommendations on site before implementation.
-          Motorcycle filtering, lane sharing, day-of-week, and holiday effects
-          are not included.
+          ANDAR results are simulated estimates. Validate every change on site
+          before implementation.
         </p>
       </footer>
     </main>

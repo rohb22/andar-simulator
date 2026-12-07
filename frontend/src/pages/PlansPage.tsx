@@ -17,68 +17,14 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { ApiError, getPlans } from '../api/client'
-import type { PlanOutput, PlansResponse } from '../api/types'
+import type { PlansResponse } from '../api/types'
 import ErrorNote from '../components/ErrorNote'
-import {
-  assumedLines,
-  badgeLabel,
-  cycleChip,
-  improvementRows,
-  planCards,
-} from '../lib/plansView'
+import OperationalPlanCard from '../components/OperationalPlanCard'
+import { planCards } from '../lib/plansView'
 import '../print.css'
 
 interface PlansPageProps {
   projectId: string
-}
-
-/** One period card: the plan text first, the structured metadata after it. */
-function PlanCard({ plan }: { plan: PlanOutput }) {
-  const chip = cycleChip(plan.plan)
-  const assumed = assumedLines(plan.assumptions)
-  const deltas = improvementRows(plan.improvement)
-
-  return (
-    <article className="card plan-card" aria-label={plan.period_label}>
-      <div className="page-heading plan-card-heading">
-        <h3>
-          {plan.period_label} <code>{plan.window}</code>
-        </h3>
-        <span className="badge">{badgeLabel(plan.kind)}</span>
-      </div>
-
-      <p className="plan-meta muted">
-        window <code>{plan.window}</code> · cycle source{' '}
-        <span className={chip.className}>{chip.text}</span>
-      </p>
-
-      {/* Byte-exact: the enforcer instructions are the backend's `text`. */}
-      <pre className="plan-text">{plan.text}</pre>
-
-      <section className="plan-details" aria-label="Plan metadata">
-        <p>
-          demand basis: <strong>{plan.demand_basis}</strong>
-        </p>
-
-        {assumed.length === 0 ? (
-          <p className="muted">
-            No assumed demand values — the upload carried its own split.
-          </p>
-        ) : (
-          <ul className="assumed-lines">
-            {assumed.map((line, index) => (
-              <li key={`${index}:${line}`}>{line}</li>
-            ))}
-          </ul>
-        )}
-
-        <p className="plan-deltas muted">
-          improvement (after − before):{' '}
-          {deltas.map((row) => `${row.label} ${row.value}`).join(' · ')}
-        </p>
-      </section>
-    </article>
-  )
 }
 
 export default function PlansPage({ projectId }: PlansPageProps) {
@@ -146,9 +92,7 @@ export default function PlansPage({ projectId }: PlansPageProps) {
       </div>
 
       {response !== null ? (
-        <div className="simulated-banner" role="note">
-          <strong>{response.note}</strong>
-        </div>
+        <p className="simulation-note">{response.note}</p>
       ) : null}
 
       {!loaded ? <p className="muted">Loading the plans…</p> : null}
@@ -178,7 +122,7 @@ export default function PlansPage({ projectId }: PlansPageProps) {
       ) : null}
 
       {cards.map((plan) => (
-        <PlanCard key={plan.period_id} plan={plan} />
+        <OperationalPlanCard key={plan.period_id} plan={plan} />
       ))}
     </section>
   )

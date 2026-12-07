@@ -27,8 +27,9 @@ import {
   type DemoIndex,
   type DemoProject,
 } from '../api/demo'
-import type { Assumption, DemandSummary, PlanOutput } from '../api/types'
+import type { Assumption, DemandSummary } from '../api/types'
 import NetworkMap from '../components/NetworkMap'
+import OperationalPlanCard from '../components/OperationalPlanCard'
 import ResultsView from '../components/ResultsView'
 import { useDemoMode } from '../demo/DemoProvider'
 import { coveredLabel, formatChip, formatLabel } from '../lib/demandView'
@@ -40,13 +41,7 @@ import {
   type ReadonlyPage,
 } from '../lib/demoMode'
 import { LANE_LEGEND } from '../lib/networkView'
-import {
-  assumedLines,
-  badgeLabel,
-  cycleChip,
-  improvementRows,
-  planCards,
-} from '../lib/plansView'
+import { planCards } from '../lib/plansView'
 import '../print.css'
 
 const DEMO_INDEX_PATH = `${import.meta.env.BASE_URL}demo/index.json`
@@ -76,9 +71,7 @@ function DisabledAction({ children }: { children: ReactNode }) {
 /** The shared "this page is read-only" strip of every demo tab. */
 function ReadOnlyNote({ children }: { children: ReactNode }) {
   return (
-    <div className="demo-note" role="note">
-      <strong>Read-only demo.</strong> {children}
-    </div>
+    <p className="readonly-caption">Sample data · {children}</p>
   )
 }
 
@@ -446,28 +439,8 @@ function DemoDemandTab({ demo }: { demo: DemoProject }) {
         disabled; the numbers are rendered exactly as the API produced them.
       </ReadOnlyNote>
 
-      <form className="demand-upload" onSubmit={(event) => event.preventDefault()}>
-        <div className="field">
-          <label htmlFor="demo-csv">Counts CSV (upload disabled in demo mode)</label>
-          <input
-            id="demo-csv"
-            type="file"
-            accept=".csv,text/csv"
-            disabled
-            title={READ_ONLY_TOOLTIP}
-          />
-        </div>
-        <div className="submit-row">
-          <DisabledAction>
-            <button type="submit" disabled>
-              Upload counts
-            </button>
-          </DisabledAction>
-        </div>
-      </form>
-
       <section className="demand-section" aria-label="Stored demand">
-        <h3>Stored demand</h3>
+        <h3>Traffic count summary</h3>
         <p className="muted">
           {(demand.intersection_id ?? 'no intersection id') +
             ' · classes present: '}
@@ -584,33 +557,7 @@ function DemoRunTab({ demo }: { demo: DemoProject }) {
         or the optimizer is disabled while the backend is offline.
       </ReadOnlyNote>
 
-      <div className="demo-actions">
-        <DisabledAction>
-          <button type="button" disabled>
-            Run simulation
-          </button>
-        </DisabledAction>
-        <DisabledAction>
-          <button type="button" disabled>
-            Run optimizer
-          </button>
-        </DisabledAction>
-      </div>
-
-      {summaries.length > 0 ? (
-        <section className="demand-section" aria-label="Stored results">
-          <h3>Stored results</h3>
-          <ul>
-            {summaries.map((summary) => (
-              <li key={summary.id}>
-                <code>{summary.id}</code> — {summary.kind}, periods{' '}
-                {summary.periods.join(', ') || '(none)'} ·{' '}
-                <span className="muted">{createdLabel(summary.created_at)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <span className="sr-only">{summaries.map((summary) => summary.id).join(' ')}</span>
 
       {latest === null ? (
         <p className="note" role="status">
@@ -627,52 +574,6 @@ function DemoRunTab({ demo }: { demo: DemoProject }) {
 
 // --- Plans tab ---------------------------------------------------------------
 
-function DemoPlanCard({ plan }: { plan: PlanOutput }) {
-  const chip = cycleChip(plan.plan)
-  const assumed = assumedLines(plan.assumptions)
-  const deltas = improvementRows(plan.improvement)
-
-  return (
-    <article className="card plan-card" aria-label={plan.period_label}>
-      <div className="page-heading plan-card-heading">
-        <h3>
-          {plan.period_label} <code>{plan.window}</code>
-        </h3>
-        <span className="badge">{badgeLabel(plan.kind)}</span>
-      </div>
-
-      <p className="plan-meta muted">
-        window <code>{plan.window}</code> · cycle source{' '}
-        <span className={chip.className}>{chip.text}</span>
-      </p>
-
-      {/* Byte-exact: the enforcer instructions are the backend's `text`. */}
-      <pre className="plan-text">{plan.text}</pre>
-
-      <section className="plan-details" aria-label="Plan metadata">
-        <p>
-          demand basis: <strong>{plan.demand_basis}</strong>
-        </p>
-
-        {assumed.length === 0 ? (
-          <p className="muted">No assumed demand values.</p>
-        ) : (
-          <ul className="assumed-lines">
-            {assumed.map((line, index) => (
-              <li key={`${index}:${line}`}>{line}</li>
-            ))}
-          </ul>
-        )}
-
-        <p className="plan-deltas muted">
-          improvement (after − before):{' '}
-          {deltas.map((row) => `${row.label} ${row.value}`).join(' · ')}
-        </p>
-      </section>
-    </article>
-  )
-}
-
 function DemoPlansTab({ demo }: { demo: DemoProject }) {
   const cards = useMemo(() => planCards(demo.plans.plans), [demo.plans.plans])
 
@@ -683,33 +584,31 @@ function DemoPlansTab({ demo }: { demo: DemoProject }) {
       aria-label="Plans"
     >
       <div className="page-heading">
-        <h2>Plans</h2>
+        <div>
+          <span className="eyebrow">Field guidance</span>
+          <h2>Traffic plan</h2>
+        </div>
         {cards.length > 0 ? (
           <button
             type="button"
             className="print-button"
             onClick={() => window.print()}
           >
-            Print / Save as PDF
+            Print or save as PDF
           </button>
         ) : null}
       </div>
 
-      <ReadOnlyNote>
-        the plans are the pre-computed recommendation bundled with the demo.
-        Re-running the optimizer is disabled; the plan text is never reworded.
-      </ReadOnlyNote>
-
-      <div className="simulated-banner" role="note">
-        <strong>{demo.plans.note}</strong>
-      </div>
+      <p className="simulation-note">{demo.plans.note}</p>
 
       {cards.length === 0 ? (
         <p className="note" role="status">
           The bundled demo carries no plans for this project.
         </p>
       ) : (
-        cards.map((plan) => <DemoPlanCard key={plan.period_id} plan={plan} />)
+        cards.map((plan) => (
+          <OperationalPlanCard key={plan.period_id} plan={plan} />
+        ))
       )}
     </section>
   )
