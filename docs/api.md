@@ -116,11 +116,16 @@ class GehReport(BaseModel):
     pct_under_5: float
     pairs: list[GehPair]                     # turn="" at coarser levels
 
+class Phase(BaseModel):
+    name: str                                # e.g. "Northbound + Southbound", "X Street", "N left (protected)"
+    green_s: int
+    left_turns: Literal["permitted"]
+    movements: list[list[str]]               # [[from_edge, to_edge], ...] served in this phase
+
 class TimingPlan(BaseModel):
     cycle_s: int; yellow_s: float; all_red_s: float
     cycle_source: Literal["webster", "operator"]  # operator = human-set cycle, we split it
-    phases: list[Phase]                      # [{street: "NS"|"EW", green_s: int,
-                                             #   left_turns: "permitted"}]
+    phases: list[Phase]                      # K named movement groups (K >= 1)
     min_green_s: int; max_cycle_s: int
 
 class PlanOutput(BaseModel):
@@ -237,6 +242,32 @@ human modelling decision, never guessed.
 
 ### GET /projects/{id}/network/edits
 `200` → `{"ops": [EditOp], "network_version": int}`
+
+### GET /projects/{id}/phases
+The intersection's phase groups — which movements get green together.
+
+`200` → `{"phases": [{"id": "p1", "name": "Northbound + Southbound",
+  "movements": [["201", "-203"], ...]}, ...], "source": "stored" | "default",
+  "unassigned": [["from","to"], ...], "warnings": []}`
+
+With no custom plan stored, `source` is `"default"` and the two compass
+groups (N/S vs E/W) are returned, so the editor always opens on something
+sensible and the optimizer can run before anyone edits phases.
+
+### POST /projects/{id}/phases
+Body `{"phases": [{"id", "name", "movements"}]}` — the FULL list (same
+semantics as edits). Rules: every movement must exist at the target junction;
+a movement appears in at most one phase; a phase may not be empty; movements
+may deliberately be left unassigned (reported in `unassigned`, never green).
+
+`200` → the stored list + `warnings` (e.g. two movements targeting the same
+exit lane in one phase — surfaced, never silently accepted).
+`400 VALIDATION` on unknown movement ids, listing the valid movements.
+
+`POST /optimize` and `POST /simulate` use the stored phase plan when present;
+otherwise the default two-street grouping. The enforced constraints are
+per-phase minimum green and the clearance per phase change; the operator-set
+cycle (when given) is split across the phase groups by demand.
 
 ### POST /projects/{id}/network/edits
 Body: `{"ops": [EditOp]}` — the **full, complete** ops list (not a delta).
