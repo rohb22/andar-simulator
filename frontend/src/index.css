@@ -360,6 +360,117 @@ fieldset.field {
   text-align: center;
 }
 
+/* --- Network editor (Task 4.4) --------------------------------------------- */
+
+.network-edge,
+.network-junction {
+  cursor: pointer;
+}
+
+.editor {
+  margin-top: 12px;
+}
+
+.editor-panels {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  margin: 12px 0;
+}
+
+.editor-panel {
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.editor-panel h3,
+.editor-ops h3 {
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+
+.editor-field {
+  margin: 8px 0;
+}
+
+.editor-field label,
+.editor-field > span {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.editor-field input[type='number'],
+.editor-field select {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 220px;
+  padding: 5px 8px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 6px;
+}
+
+.editor-field select {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.editor-field input[type='number'] {
+  margin-right: 8px;
+}
+
+.editor-field button {
+  margin-top: 6px;
+}
+
+.editor-ops {
+  border-top: 1px solid rgba(128, 128, 128, 0.3);
+  margin-top: 8px;
+  padding-top: 10px;
+}
+
+.ops-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.ops-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.ops-item:first-child {
+  border-top: 0;
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+/* Every rejected EditFailure row, in red, verbatim. */
+.edit-failure-list {
+  color: #b42318;
+  margin: 6px 0 0;
+}
+
+.edit-failure-list code {
+  color: inherit;
+}
+
 @media (prefers-color-scheme: dark) {
   a,
   .link-button {
@@ -376,5 +487,9 @@ fieldset.field {
 
   .warning {
     color: #e3b341;
+  }
+
+  .edit-failure-list {
+    color: #ff9b93;
   }
 }

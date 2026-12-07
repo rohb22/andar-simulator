@@ -12,6 +12,8 @@
  *
  * The view fits all edge shapes on load and refits whenever a refetched
  * network has different bounds (an edit in Task 4.4 bumps `network_version`).
+ * Editor selection lives in NetworkPage: a clicked edge/junction is reported
+ * through `onEdgeClick` / `onJunctionClick` and drawn highlighted.
  * Tiles are the public OSM raster service, so the attribution rendered by
  * `TileLayer` is required, same as `MapPicker`.
  */
@@ -46,6 +48,9 @@ const OSM_ATTRIBUTION =
 
 /** Orange used only for the target junction (matches the app's accent). */
 const TARGET_COLOR = '#c2410c'
+
+/** Selection highlight for the edge/junction the editor is working on. */
+const SELECTED_COLOR = '#7c3aed'
 
 /** `[lon, lat]` (the API) → `[lat, lon]` (Leaflet). */
 function toLatLng([lon, lat]: LonLat): [number, number] {
@@ -94,6 +99,8 @@ function EdgeTooltipBody({ edge }: { edge: Edge }) {
       {edge.one_way ? 'one-way' : 'two-way'}
       <br />
       <code>{edge.id}</code>
+      <br />
+      <span className="muted">click to select for editing</span>
     </>
   )
 }
@@ -102,11 +109,20 @@ interface NetworkMapProps {
   network: NetworkGeometry
   /** The project's selected junction; the network's own id when unknown. */
   targetJunctionId: string | null
+  /** Selected by a map click; lifted to NetworkPage for the editor. */
+  selectedEdgeId?: string | null
+  selectedJunctionId?: string | null
+  onEdgeClick?: (edgeId: string) => void
+  onJunctionClick?: (junctionId: string) => void
 }
 
 export default function NetworkMap({
   network,
   targetJunctionId,
+  selectedEdgeId = null,
+  selectedJunctionId = null,
+  onEdgeClick,
+  onJunctionClick,
 }: NetworkMapProps) {
   const targetId = targetJunctionId ?? network.junction_id
 
@@ -129,50 +145,77 @@ export default function NetworkMap({
       <TileLayer url={OSM_TILES} attribution={OSM_ATTRIBUTION} maxZoom={19} />
       <FitBounds bounds={bounds} />
 
-      {network.edges.map((edge) => (
-        <Polyline
-          key={edge.id}
-          positions={edge.shape.map(toLatLng)}
-          pathOptions={{
-            color: laneColor(edge.lane_count),
-            weight: 4,
-            opacity: 0.85,
-          }}
-        >
-          <Tooltip sticky>
-            <EdgeTooltipBody edge={edge} />
-          </Tooltip>
-        </Polyline>
-      ))}
+      {network.edges.map((edge) => {
+        const isSelected = edge.id === selectedEdgeId
+        return (
+          <Polyline
+            key={edge.id}
+            positions={edge.shape.map(toLatLng)}
+            pathOptions={{
+              className: 'network-edge',
+              color: isSelected ? SELECTED_COLOR : laneColor(edge.lane_count),
+              weight: isSelected ? 7 : 4,
+              opacity: isSelected ? 1 : 0.85,
+            }}
+            eventHandlers={{
+              click: () => {
+                onEdgeClick?.(edge.id)
+              },
+            }}
+          >
+            <Tooltip sticky>
+              <EdgeTooltipBody edge={edge} />
+            </Tooltip>
+          </Polyline>
+        )
+      })}
 
       {network.junctions.map((junction) => {
         const isTarget = junction.id === targetId
+        const isSelected = junction.id === selectedJunctionId
+        let pathOptions: L.PathOptions
+        if (isSelected) {
+          pathOptions = {
+            className: 'network-junction',
+            color: '#4c1d95',
+            weight: 3,
+            fillColor: SELECTED_COLOR,
+            fillOpacity: 1,
+          }
+        } else if (isTarget) {
+          pathOptions = {
+            className: 'network-junction',
+            color: '#7c2d12',
+            weight: 2,
+            fillColor: TARGET_COLOR,
+            fillOpacity: 1,
+          }
+        } else {
+          pathOptions = {
+            className: 'network-junction',
+            color: '#334155',
+            weight: 1,
+            fillColor: '#64748b',
+            fillOpacity: 0.9,
+          }
+        }
         return (
           <CircleMarker
             key={junction.id}
             center={[junction.lat, junction.lon]}
-            radius={isTarget ? 9 : 4}
-            pathOptions={
-              isTarget
-                ? {
-                    color: '#7c2d12',
-                    weight: 2,
-                    fillColor: TARGET_COLOR,
-                    fillOpacity: 1,
-                  }
-                : {
-                    color: '#334155',
-                    weight: 1,
-                    fillColor: '#64748b',
-                    fillOpacity: 0.9,
-                  }
-            }
+            radius={isTarget || isSelected ? 9 : 4}
+            pathOptions={pathOptions}
+            eventHandlers={{
+              click: () => {
+                onJunctionClick?.(junction.id)
+              },
+            }}
           >
             <Tooltip
-              permanent={isTarget}
+              permanent={isTarget || isSelected}
               direction="right"
               offset={[10, 0]}
-              opacity={isTarget ? 1 : 0.9}
+              opacity={isTarget || isSelected ? 1 : 0.9}
             >
               <code>{junction.id}</code>
             </Tooltip>
