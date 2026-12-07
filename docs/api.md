@@ -274,11 +274,13 @@ message — never silently optimized.
 `200` → Job (lifecycle above) · `404`
 
 ### GET /projects/{id}/results
-`200` → `{"results": [{"id": "r_...", "kind": "simulate"|"optimize",
+`200` → `{"results": [{"id": "j_<8hex>", "kind": "simulate"|"optimize",
 "created_at": ..., "periods": [...]}]}`
+The result id **is** the id of the job that produced it (`j_<8hex>`): there is no
+separate `r_...` id (a result file is named after its job).
 
 ### GET /projects/{id}/results/{result_id}
-`200` → the stored `result` payload of that job · `404`
+`200` → the stored `result` payload of that job (`result_id` is that job id) · `404`
 
 ### GET /projects/{id}/plans
 Latest recommendation per period:

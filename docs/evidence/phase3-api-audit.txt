@@ -1,0 +1,244 @@
+ANDAR Simulator - Phase 3 Task 3.9: full API pass + contract drift check
+=======================================================================
+Date: 2026-12-07
+Contract audited: docs/api.md (source of truth, AGENTS.md section 12)
+Backend: backend/app (FastAPI)
+
+HOW THIS WAS PRODUCED
+---------------------
+1. Full suite, before any change:
+   .venv\Scripts\python.exe -m pytest backend\tests -q
+   -> 201 passed, 1 warning in 26.49s
+
+2. Authoritative implemented route list, from the app's own OpenAPI document
+   (TestClient(app).get("/openapi.json")), not from reading decorators:
+
+   GET    /health
+   GET    /jobs/{job_id}
+   GET    /projects
+   POST   /projects
+   GET    /projects/{project_id}
+   GET    /projects/{project_id}/demand
+   POST   /projects/{project_id}/demand
+   POST   /projects/{project_id}/junction
+   GET    /projects/{project_id}/network
+   GET    /projects/{project_id}/network/edits
+   POST   /projects/{project_id}/network/edits
+   POST   /projects/{project_id}/optimize
+   GET    /projects/{project_id}/plans
+   GET    /projects/{project_id}/results
+   GET    /projects/{project_id}/results/{result_id}
+   POST   /projects/{project_id}/simulate
+
+   16 operations. The framework's own meta routes (/docs, /redoc,
+   /openapi.json, /docs/oauth2-redirect) are FastAPI built-ins and are not
+   application endpoints; they are excluded from the count.
+
+3. Live payload inspection against the Task 3.7 fixture project (copied to a
+   temp ANDAR_DATA_DIR): GET /projects/{id}/network, /demand, /results,
+   /results/{id}, /plans, /jobs/{id}. Stored simulate + optimize result files
+   were inspected for the nested schemas (Metrics, GehReport, TimingPlan,
+   PlanOutput).
+
+4. Full suite after the one applied doc change (see DRIFT-1):
+   .venv\Scripts\python.exe -m pytest backend\tests -q
+   -> 201 passed, 1 warning  (no code changed, so the suite is unchanged)
+
+A. DOCUMENTED ENDPOINT -> IMPLEMENTED (all 16 match)
+----------------------------------------------------
+GET  /health                              main.py:156
+POST /projects                            api/projects.py:331
+POST /projects/{id}/junction              api/projects.py:424
+GET  /projects                            api/projects.py:456
+GET  /projects/{id}                       api/projects.py:462
+GET  /projects/{id}/network               api/network.py:413
+GET  /projects/{id}/network/edits         api/edits.py:338
+POST /projects/{id}/network/edits         api/edits.py:287
+POST /projects/{id}/demand                api/demand.py:430
+GET  /projects/{id}/demand                api/demand.py:483
+POST /projects/{id}/simulate              api/jobs.py:631   (202)
+POST /projects/{id}/optimize              api/jobs.py:675   (202)
+GET  /jobs/{job_id}                       api/jobs.py:728
+GET  /projects/{id}/results               api/results.py:164
+GET  /projects/{id}/results/{result_id}   api/results.py:188
+GET  /projects/{id}/plans                 api/results.py:200
+
+IMPLEMENTED -> DOCUMENTED: no undocumented app route exists (OpenAPI set and
+docs/api.md endpoint headings are the same 16 operations, exact method + path).
+
+PATH PARAMETER NAMES (cosmetic, no action): docs/api.md writes `{id}`, the
+OpenAPI document writes `{project_id}`. Same wire path; FastAPI's parameter
+name is not part of the request URL.
+
+B. ERROR ENVELOPE COVERAGE (every documented code is actually producible)
+-------------------------------------------------------------------------
+code            HTTP  raised at
+VALIDATION      400   main.py:63 (request-body validation, 422 remapped),
+                      api/projects.py:175, api/demand.py:264 (+459 form fields),
+                      api/jobs.py:204
+OVERPASS_FAILED 400   sim/osm_fetch.py:49 + api/projects.py:365-367
+AREA_TOO_LARGE  400   sim/osm_fetch.py:55 (subclass) + api/projects.py:365-367
+NOT_FOUND       404   main.py:79 (HTTPException 404), api/projects.py:170,
+                      api/network.py:427, api/edits.py:326, api/demand.py:499,
+                      api/jobs.py:210,738, api/results.py:141,221
+PRECONDITION    409   api/jobs.py:223 (network+demand ready), api/jobs.py:662
+                      (period has no counts), api/demand.py:451 (no network)
+JOB_RUNNING     409   api/jobs.py:232 (wraps jobs/runner.py JobConflict)
+SUMO_FAILED     500   api/projects.py:416 (netconvert on create) and as a job
+                      failure in jobs/runner.py:302-306
+INTERNAL        503   main.py:85-90 (catch-all); job failure
+                      jobs/runner.py:307-311
+
+C. CORE SCHEMAS vs THE CODE THAT BUILDS THEM
+---------------------------------------------
+Project          projects.py:102-110 - id, name, source, created_at,
+                 junction_id, status. Live: matches.
+BBox             projects.py:66-78 - matches (order guard added).
+JunctionCandidate projects.py:113-119 - id, label, incoming_edges, junction_type.
+                 Live POST /projects shape: matches.
+EditOp (5)       edits.py:73-124 - discriminated union, all 5 ops, bounds match
+                 docs (count 1..8, speed 5..100).
+PeriodSummary    demand.py:103-112 - 7 fields, matches.
+Assumption       demand.py:115-123 - kind closed set, detail, editable, values.
+DemandSummary    demand.py:126-136 - 8 fields, matches; live GET /demand has
+                 demand + approach_map.
+Metrics          api/jobs.py:376-398 builds the simulate Metrics with every
+                 documented field (avg_delay_s, avg_delay_per_approach,
+                 avg_queue_veh, max_queue_veh, queue_per_approach,
+                 throughput_vph, inserted, completed, teleports, collisions,
+                 warmup_s, eval_s, seeds, score, weights) plus two additive
+                 fields (score_std, counts). DRIFT-3 covers the nested
+                 before/after copies in PlanOutput.
+GehPair/Report   optimize/geh.py; live keys status, level, pct_under_5, pairs;
+                 pair keys approach, turn, observed, simulated, geh. Matches.
+TimingPlan       plans/generate.py:282-291 (+ Task 2.6 dataclass). Live keys
+                 cycle_s, yellow_s, all_red_s, cycle_source, phases,
+                 min_green_s, max_cycle_s. Phase keys street, green_s,
+                 left_turns. Matches.
+PlanOutput       plans/generate.py:157-186. Live: 15/15 documented keys.
+                 (DRIFT-3 is about the *contents* of before/after.)
+Job              api/jobs.py:127-139 + _job_payload:185-196. Live: 11 keys.
+                 Note: Job.error carries the whole envelope, so the code is at
+                 job.error.error.code (docs says "error is the envelope").
+
+D. DRIFT TABLE
+--------------
+ID  severity  documented                                  implemented
+1   minor     api.md:277 results id example "r_..."       api/results.py:179
+                                                                  returns the
+                                                                  job id "j_..."
+    DISPOSITION: APPLIED (pre-approved by the orchestrator). Doc updated to
+    "j_<8hex>" plus one sentence saying the result id is the job id.
+    No path or shape change.
+
+2   medium    api.md:120 `before: Metrics; after: Metrics`  plans/generate.py:
+              (Metrics = 15 fields, api.md:89-97)           155-156 -> 261-269
+                                                            + optimize/
+                                                            evaluate.py:307-328
+              `before`/`after` in every PlanOutput carry only 8 of the 15
+              Metrics fields: avg_delay_s, avg_queue_veh, max_queue_veh,
+              throughput_vph, inserted, completed, teleports, collisions.
+              Missing: avg_delay_per_approach, queue_per_approach, warmup_s,
+              eval_s, seeds, score, weights (verified in
+              data/projects/p_3181639b/results/j_b8a219a9.json).
+    DISPOSITION: ESCALATED. Not fixed: evaluate.py deliberately does not
+    average nested per-approach dicts ("their keys can differ per seed, and
+    averaging them would hide a missing approach"), a Phase-2 decision. Fixing
+    it means either changing that rule or defining the contract's meaning for
+    seed-varying breakdowns - a human call. Options: (a) narrow api.md so
+    before/after is the 8-field summary plus explicit seeds/score/weights
+    copied from the period result, or (b) extend the aggregator.
+
+3   medium    api.md:16-26 "Every non-2xx response uses  api/demand.py:248-259
+              one shape" and api.md:237 "Errors: 400          returns
+              VALIDATION (with every CSV error listed)"      {"valid": false,
+                                                             "errors": [...]}
+              A CSV rejection from POST /projects/{id}/demand is 400 but is
+              NOT the envelope; it is the CsvError list at top level (tests
+              assert this: test_api_demand.py:200-209). The envelope example
+              in api.md:22 is literally a demand CSV row ("demand CSV row 5:
+              count is -3"), so the doc's intent reads as envelope.
+    DISPOSITION: ESCALATED. Task 3.6 explicitly asked for "400 VALIDATION with
+    every CsvError", and the row/code structure is what the Phase 4 CSV editor
+    needs (an envelope `details` list of strings loses it). Options: (a) keep
+    the body and document it as the one exception in api.md (edits already has
+    a documented non-envelope 400), or (b) wrap it in the envelope and put the
+    CsvError rows in `details` (as objects), which changes the shape the
+    frontend will consume. Needs the human because it is a contract change
+    either way.
+
+4   medium    api.md:212 "failed ops list is stored for   api/edits.py:315-321
+              review"                                     returns 400 without
+                                                          writing state;
+                                                          api/edits.py:239
+                                                          writes state only on
+                                                          success;
+                                                          test_api_edits.py:245-
+                                                          249 asserts the old
+                                                          list is kept.
+              Nothing stores the rejected ops list; it only exists in the 400
+              response body.
+    DISPOSITION: ESCALATED (doc bug, likely). Task 3.5 said to store the ops
+    list "only when the rebuild succeeds", so the code is right and the doc
+    sentence is stale. Recommended doc fix (human approval): delete "failed ops
+    list is stored for review" or replace it with "the rejected body is
+    returned; the stored list and network are unchanged".
+
+5   low       api.md:256 optimize default: "all periods    api/jobs.py:238-252
+              with status `complete`"                     (`_clean_periods`)
+                                                          + 564-571
+              With no `periods` in the body the endpoint requests every stored
+              period and reports the no_data ones in result.skipped_periods;
+              the doc's default would request only complete periods, so a
+              default call would return an empty skipped_periods.
+    DISPOSITION: ESCALATED. Both behaviours are defensible; the code's
+    docstring says the skip list would otherwise be unreachable, and Task 3.7
+    asked for no_data periods to be "skipped into skipped_periods". No
+    simulation is ever run on invented demand either way. Recommend a doc
+    clarification (default = every uploaded period, no_data listed in
+    skipped_periods) once the human agrees.
+
+6   low       api.md:175 junction switch "Rebuilds       api/projects.py:
+              approach/turn mapping"                      429-453 (only
+                                                          junction_id is
+                                                          updated)
+              No mapping is rebuilt or revalidated. Approach/turn labels are
+              derived from the net at demand-upload time (and the dry-run is
+              there), so switching junction after a demand upload leaves the
+              stored demand expanded against the old junction's labels.
+    DISPOSITION: ESCALATED. Changing behavior here is a feature (re-expand
+    stored demand on junction switch, or refuse the switch when demand exists),
+    not an audit fix. Needs a human decision before Phase 4 exposes junction
+    switching.
+
+7   low       api.md:171 POST /projects errors list      api/projects.py:350-
+              omits 400 VALIDATION                         355, 375-405
+              Invalid JSON, blank name, missing osm_file, non-OSM payload and
+              "no junction with 2+ arms" all answer 400 VALIDATION (the global
+              table allows it, the endpoint line does not list it).
+    DISPOSITION: ESCALATED (doc completeness only). Recommended: add
+    "400 VALIDATION" to that line.
+
+8   low       api.md:237 POST /demand errors lists only   api/demand.py:450-451
+              400 / 404
+              A project whose net.net.xml is missing answers 409 PRECONDITION.
+              Reachable when a project row exists but its build never finished.
+    DISPOSITION: ESCALATED (doc completeness only). Recommended: add
+    "409 PRECONDITION" to that line.
+
+9   info      api.md:209 edits 200 body has no `notes`    api/edits.py:141-148,
+                                                          329-335
+              Every successful edit also returns `notes: [str]` (plain-language
+              hints, e.g. a mirrored one-way edge); Metrics also carries
+              score_std/counts. Additive fields only: no client that reads the
+              documented fields can break.
+    DISPOSITION: NO ACTION (backwards compatible). Mentioned so Phase 4 types
+    can include them deliberately.
+
+SUMMARY: 16 implemented operations, 16 documented operations, 0 undocumented
+app routes, 0 missing endpoints, all 8 envelope codes produced somewhere in the
+code. 9 drift rows: 1 pre-approved doc clarification applied (DRIFT-1), 7
+escalated to the human (DRIFT-2..8, none changed the contract without
+approval), 1 informational additive-field note with no action (DRIFT-9). No
+code changes were needed: no drift was unambiguously "code wrong, doc right"
+except the pre-approved result-id clarification, which was a documentation fix.
