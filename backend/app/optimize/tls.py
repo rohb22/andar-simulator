@@ -3,16 +3,18 @@
 The optimizer produces a two-phase `TimingPlan` (Task 2.6). To *simulate* that
 plan this module has to do one of two things:
 
-* **Signalized junction:** override the imported program with the planned split.
-  `write_program_additional` writes a `.add.xml` whose `<tlLogic>` reuses the
-  program id read from the `.net.xml`; SUMO then replaces the loaded program
-  (the plan takes effect without any program switching).
+* **Signalized junction:** add the planned split as a program in an `.add.xml`.
+  `write_program_additional` writes a `<tlLogic>` with a **fresh** program id
+  (`andar_plan`), never the net's own: SUMO 1.26 rejects an additional-file
+  program that reuses an existing `(id, programID)` pair with "Another logic
+  with id … exists", and it activates the last program loaded, so the plan
+  takes effect without any program switching.
 * **Unsignalized junction:** there is no signal to override, so the junction is
   first converted to `traffic_light` in a scratch copy of the plain network
   (`set_junction_type`, rebuilt with `rebuild_from_plain`), which makes
-  netconvert generate a default program. `write_program_additional` then
-  overrides that program. This is how ANDAR's human-executable enforcer plans
-  are checked in microsimulation (AGENTS.md §9).
+  netconvert generate a default program. `write_program_additional` then adds
+  the plan's fresh program on top of it. This is how ANDAR's human-executable
+  enforcer plans are checked in microsimulation (AGENTS.md §9).
 
 Phase grouping is geometric, never guessed from edge names: each controlled
 link's `from` edge gets a compass label from `app.sim.network.junction_approaches`
@@ -22,11 +24,12 @@ phase. The two-phase shape itself is what Task 2.6 produces.
 Assumptions worth stating (recorded in `docs/assumptions.md` by the task that
 owns them):
 
-* Left turns are served in their own street's green with an uppercase ``G``
-  state, exactly as Task 2.8 specifies. SUMO gives ``G`` movements priority;
-  ``g`` would make the turn yield. This writer therefore models a plan where
-  same-street movements do not conflict with each other, and any yielding
-  behaviour change must be a later, human-approved modeling decision.
+* Left turns are served in their own street's green but are **permissive**
+  (lowercase ``g``): they must yield to the opposing through movement, which
+  has ``G``. Through/right movements get ``G``. This matches assumption C1
+  ("permissive lefts") and is what keeps a left turn from colliding with the
+  opposing through at the junction. A protected left would need its own phase,
+  which the two-phase plan (Task 2.6) does not have.
 * Phase order is always NS green, NS yellow, all-red, EW green, EW yellow,
   all-red, i.e. the plan is a fixed two-phase cycle, one interchange per street.
 * Clearance times come from the plan itself (`TimingPlan.yellow_s` /
@@ -39,13 +42,23 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from app.sim.build_net import PLAIN_SUFFIXES, rebuild_from_plain
-from app.sim.network import junction_approaches, load_net
+from app.sim.network import junction_approaches, load_net, turn_pairs
 
 # The two street groups, keyed by the compass labels of the sides traffic comes
 # from (same grouping as `app.optimize.webster.NS_APPROACHES`). Geometry, not a
 # tunable parameter, so it stays here.
 NS_LABELS = ("N", "S")
 EW_LABELS = ("E", "W")
+
+# Program id of every plan written into an additional file. Deliberately fresh
+# (never the net's own program id): SUMO 1.26 refuses an additional-file program
+# that reuses an existing `(id, programID)` pair ("Another logic with id '1' and
+# programID '0' exists"), and it activates the last program loaded.
+PLAN_PROGRAM_ID = "andar_plan"
+
+# Movements that may go with priority inside a green phase; a left turn gets the
+# permissive `g` instead (assumption C1 — permissive lefts).
+_PRIORITY_TURNS = ("T", "R")
 
 # Junction types that carry no signal program; converting to them must remove
 # any traffic-light logic for that junction (Task 2.8 step 4).
@@ -92,7 +105,10 @@ def read_tls_meta(net_path, junction_id: str) -> dict:
     * ``program_id`` — the program id of the first matching `<tlLogic>`
       (``None`` without a program);
     * ``link_edges`` — ``{link_index: from_edge_id}`` for every controlled
-      `<connection ... tl="ID" linkIndex="N">` at this junction.
+      `<connection ... tl="ID" linkIndex="N">` at this junction;
+    * ``link_to_edges`` — ``{link_index: to_edge_id}`` for the same links. The
+      from edge alone cannot say whether a link is a left, through or right
+      movement; joining BOTH ends with `app.sim.network.turn_pairs` does.
 
     A junction without a program is not an error here (callers inspect it before
     deciding whether to convert); `write_program_additional` is what refuses to
@@ -119,6 +135,7 @@ def read_tls_meta(net_path, junction_id: str) -> dict:
         )
 
     link_edges: dict[int, str] = {}
+    link_to_edges: dict[int, str] = {}
     if selected is not None:
         tl_id = selected.get("id")
         for connection in root.findall("connection"):
@@ -128,6 +145,7 @@ def read_tls_meta(net_path, junction_id: str) -> dict:
             if connection.get("from") not in incoming:
                 continue
             link_edges[int(link_index)] = connection.get("from")
+            link_to_edges[int(link_index)] = connection.get("to")
     else:
         tl_id = None
 
@@ -137,6 +155,7 @@ def read_tls_meta(net_path, junction_id: str) -> dict:
         "tl_id": tl_id,
         "program_id": selected.get("programID") if selected is not None else None,
         "link_edges": link_edges,
+        "link_to_edges": link_to_edges,
     }
 
 
@@ -176,19 +195,24 @@ def _seconds(value) -> str:
 def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path:
     """Write the plan as a 6-phase `<tlLogic>` in a SUMO additional file.
 
-    The program id is the one already loaded from the net, so SUMO replaces the
-    loaded program with this one; no program switching is needed (Task 2.8).
+    The program id is the fresh `PLAN_PROGRAM_ID`, never the net's own: SUMO
+    1.26 refuses a second logic with the same `(id, programID)` pair
+    ("Another logic with id … exists") and activates the last program loaded, so
+    the plan takes effect with no switching (Task 2.8, corrected in Task 2.13).
 
     Phase order (Task 2.8): NS green, NS yellow, all-red, EW green, EW yellow,
     all-red, with durations ``[g_NS, yellow, all_red, g_EW, yellow, all_red]``.
     In a green phase every controlled link whose approach is on that street is
-    ``"G"``, every other link is ``"r"``; a yellow phase uses ``"y"`` for the
-    street that is ending. All-red is ``"r"`` everywhere.
+    active: ``"G"`` for its through/right movements and ``"g"`` for its left
+    turns (permissive — they yield to the opposing through, assumption C1).
+    Every other link is ``"r"``; a yellow phase uses ``"y"`` for the street that
+    is ending. All-red is ``"r"`` everywhere.
 
     Raises a plain `ValueError` when the junction has no traffic-light program
-    (convert it with `set_junction_type` / `enforcer_net` first) or when the
-    program's link indices are not a contiguous ``0..n-1`` range, and a
-    `ValueError` when the plan's phases do not cover both streets.
+    (convert it with `set_junction_type` / `enforcer_net` first), when the
+    program's link indices are not a contiguous ``0..n-1`` range, when a
+    controlled link is not one of the junction's L/T/R movements, or when the
+    plan's phases do not cover both streets.
     """
     net_path = Path(net_path)
     meta = read_tls_meta(net_path, junction_id)
@@ -200,11 +224,12 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
         )
 
     link_edges = meta["link_edges"]
+    link_to_edges = meta["link_to_edges"]
     link_count = len(link_edges)
     if link_count == 0:
         raise ValueError(
             f"junction {junction_id!r} in {net_path} controls no links — "
-            "there is no usable traffic-light program to override"
+            "there is no usable traffic-light program to add a plan to"
         )
     expected_indices = set(range(link_count))
     if set(link_edges) != expected_indices:
@@ -213,11 +238,20 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
             f"not the contiguous range 0..{link_count - 1}"
         )
 
+    net = load_net(net_path)
     labels_by_edge = {
         approach.edge_id: approach.label
-        for approach in junction_approaches(load_net(net_path), junction_id)
+        for approach in junction_approaches(net, junction_id)
+    }
+    # Turn classification is geometric and keyed on BOTH ends of the connection:
+    # one approach has a left, a through and a right link, so the from edge alone
+    # cannot identify them.
+    turns = {
+        (pair.from_edge_id, pair.to_edge_id): pair.turn
+        for pair in turn_pairs(net, junction_id)
     }
     street_by_index = {}
+    turn_by_index = {}
     for link_index, from_edge in link_edges.items():
         label = labels_by_edge.get(from_edge)
         if label is None:
@@ -227,12 +261,32 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
             )
         street_by_index[link_index] = _street_of_label(label)
 
+        to_edge = link_to_edges[link_index]
+        turn = turns.get((from_edge, to_edge))
+        if turn is None:
+            raise ValueError(
+                f"controlled link {link_index} ({from_edge!r} -> {to_edge!r}) "
+                "is not one of the junction's L/T/R movements — the network "
+                "does not describe this connection as a movement"
+            )
+        turn_by_index[link_index] = turn
+
     def state(street: str | None, active: str) -> str:
         """`active` on links of `street` (all links when street is None)."""
         return "".join(
             active if street is None or street_by_index[i] == street else "r"
             for i in range(link_count)
         )
+
+    def green(street: str) -> str:
+        """`G` for the street's through/right links, `g` for its left turns."""
+
+        def link_state(index: int) -> str:
+            if street_by_index[index] != street:
+                return "r"
+            return "G" if turn_by_index[index] in _PRIORITY_TURNS else "g"
+
+        return "".join(link_state(index) for index in range(link_count))
 
     durations = [
         _green_for(plan, "NS"),
@@ -243,10 +297,10 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
         plan.all_red_s,
     ]
     states = [
-        state("NS", "G"),
+        green("NS"),
         state("NS", "y"),
         state(None, "r"),
-        state("EW", "G"),
+        green("EW"),
         state("EW", "y"),
         state(None, "r"),
     ]
@@ -262,14 +316,15 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
 
     additional = ElementTree.Element("additional")
     # The `id` is required by SUMO's additional-file schema; it is the tlLogic id
-    # read from the net (`programID` alone only names the program).
+    # read from the net. `programID` is always fresh, so SUMO adds this program
+    # instead of rejecting a duplicate and activates it (last loaded wins).
     tl_logic = ElementTree.SubElement(
         additional,
         "tlLogic",
         {
             "id": meta["tl_id"],
             "type": "static",
-            "programID": meta["program_id"],
+            "programID": PLAN_PROGRAM_ID,
         },
     )
     for duration, phase_state in zip(durations, states):

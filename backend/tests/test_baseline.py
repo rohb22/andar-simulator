@@ -24,7 +24,7 @@ from app.optimize.baseline import (
     before_scenario,
     candidate_scenario,
 )
-from app.optimize.tls import junction_type, set_junction_type
+from app.optimize.tls import PLAN_PROGRAM_ID, junction_type, set_junction_type
 from app.optimize.webster import webster_two_phase
 from app.sim.build_net import build_from_osm
 
@@ -125,8 +125,10 @@ def test_signalized_branch_overrides_the_imported_program(tmp_path: Path) -> Non
     assert additional.is_file()
     assert additional != tl_net
     logic = ElementTree.parse(additional).getroot().find("tlLogic")
-    # Same ids as the loaded program: SUMO replaces it, no switching needed.
+    # Same junction id, but a FRESH program id: SUMO 1.26 rejects a program that
+    # reuses the net's own (id, programID) pair and activates the last loaded one.
     assert logic.get("id") == JUNCTION_ID
-    assert logic.get("programID") == "0"
+    assert logic.get("programID") != "0"
+    assert logic.get("programID") == PLAN_PROGRAM_ID
     assert _program_durations(additional) == [115, 3, 1, 57, 3, 1]
     assert sum(_program_durations(additional)) == plan.cycle_s

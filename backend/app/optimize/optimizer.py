@@ -46,10 +46,8 @@ Two implementation notes:
 * A program loaded from an additional file needs a **new** ``programID`` (SUMO
   docs, Traffic Lights: "This must be a new program name for the traffic light
   id"; the last loaded program is the active one). `tls.write_program_additional`
-  reuses the net's program id, which SUMO 1.26 rejects with "Another logic with
-  id … exists", so `_relabel_program` rewrites that one attribute here instead
-  of changing the committed writer. This is the only place Task 2.13 touches
-  another module's output, and it is reported in the task's commit message.
+  writes the fresh ``andar_plan`` program id itself (Task 2.13 root fix), so a
+  scenario's additional files are used exactly as the TLS writer produced them.
 
 The work directory is ``<net folder>/optimize/<period id>`` (the CLI puts the net
 under its ``--out``), so a run's flows, program files and rebuilt net stay next
@@ -59,7 +57,6 @@ to the network they belong to instead of in a shared scratch folder.
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
-from xml.etree import ElementTree
 
 from app.demand.flows import _covered_seconds, build_period_flows
 from app.demand.store import period_for_bin
@@ -86,12 +83,6 @@ TOP_CANDIDATES = 10
 
 # The upload formats (Task 2.1) whose pipeline this module understands.
 _SUPPORTED_FORMATS = ("full", "simple_approach", "simple_intersection")
-
-# programID given to every plan written into an additional file. SUMO requires a
-# NEW program name there (the net's own program keeps its id), and it activates
-# the last program loaded. Constant because only one plan's file is loaded per
-# run; the program's bytes (the phases) are what distinguish candidate runs.
-PLAN_PROGRAM_ID = "andar_plan"
 
 # AGENTS.md §7 wording, reused by the parser-facing messages.
 _NO_DEMAND_HINT = "provide data (AGENTS §7: do not invent demand)"
@@ -217,7 +208,6 @@ def optimize_period(
         scenario = candidate_scenario(
             candidate_net, plain_prefix, junction_id, candidate, candidate_workdir
         )
-        _relabel_program(scenario.additional_paths)
         _add_vtypes(scenario, vtypes_path)
         evaluations.append(
             (
@@ -323,27 +313,6 @@ def normalise_net_for_cache(net_path) -> Path:
         # newline="" keeps the file's own line endings byte-for-byte.
         path.write_text(text[:start] + text[end + 3 :], encoding="utf-8", newline="")
     return path
-
-
-def _relabel_program(additional_paths) -> None:
-    """Give a plan's ``<tlLogic>`` a programID the network does not already use.
-
-    SUMO requires a NEW program name for a program defined in an additional file
-    ("This must be a new program name for the traffic light id" — Traffic Lights
-    docs) and activates the last program loaded. Writing the net's own programID
-    makes SUMO refuse the run: "Another logic with id '1' and programID '0'
-    exists". Only that attribute changes; the phases, program type and ids the
-    net requires stay exactly as `tls.write_program_additional` wrote them.
-    """
-    for path in additional_paths:
-        path = Path(path)
-        if not path.name.endswith("_program.add.xml"):
-            continue
-        tree = ElementTree.parse(path)
-        root = tree.getroot()
-        for logic in root.findall("tlLogic"):
-            logic.set("programID", PLAN_PROGRAM_ID)
-        tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
 def _add_vtypes(scenario, vtypes_path: Path) -> None:
