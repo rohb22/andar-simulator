@@ -471,6 +471,180 @@ fieldset.field {
   color: inherit;
 }
 
+/* --- Demand upload (Task 4.5) ---------------------------------------------- */
+
+.demand-section {
+  margin: 16px 0;
+}
+
+.demand-section h3,
+.demand-assumptions h3 {
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+
+.template-links {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.template-links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.demand-upload {
+  margin: 16px 0;
+}
+
+/* Every rejected CsvError row, verbatim and red. */
+.error-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  color: #b42318;
+}
+
+.error-table th,
+.error-table td {
+  padding: 4px 8px 4px 0;
+  border-top: 1px solid rgba(180, 35, 24, 0.35);
+  text-align: left;
+  vertical-align: top;
+}
+
+.error-table th {
+  font-weight: 600;
+}
+
+.error-table code {
+  color: inherit;
+}
+
+.period-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin: 8px 0;
+}
+
+.period-table th,
+.period-table td {
+  padding: 6px 8px 6px 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.25);
+  text-align: left;
+  vertical-align: top;
+}
+
+.period-table th {
+  font-weight: 600;
+}
+
+.chip {
+  display: inline-block;
+  padding: 1px 10px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.chip-complete {
+  color: #166534;
+  background: rgba(22, 101, 52, 0.1);
+}
+
+.chip-no-data {
+  color: #9a6700;
+  background: rgba(154, 103, 0, 0.12);
+}
+
+.assumed-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(154, 103, 0, 0.16);
+  color: #9a6700;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.assumption-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.assumption-item {
+  padding: 8px 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.assumption-item:first-child {
+  border-top: 0;
+}
+
+.demand-controls {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(128, 128, 128, 0.3);
+}
+
+.demand-controls h4 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+
+.turn-split-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.turn-split-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.turn-split-row input,
+.mapping-rows select,
+.demand-controls select {
+  padding: 5px 8px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 6px;
+}
+
+.turn-split-row input {
+  width: 80px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0;
+  font-weight: 400;
+}
+
+.mapping-rows {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
 @media (prefers-color-scheme: dark) {
   a,
   .link-button {
@@ -491,5 +665,23 @@ fieldset.field {
 
   .edit-failure-list {
     color: #ff9b93;
+  }
+
+  .chip-complete {
+    color: #7ee2a8;
+  }
+
+  .chip-no-data,
+  .assumed-tag {
+    color: #e3b341;
+  }
+
+  .error-table {
+    color: #ff9b93;
+  }
+
+  .error-table th,
+  .error-table td {
+    border-color: rgba(255, 155, 147, 0.35);
   }
 }

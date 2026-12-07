@@ -26,6 +26,7 @@ import {
 import { getProject, switchJunction } from './api/client'
 import type { JunctionCandidate, Project } from './api/types'
 import ErrorNote from './components/ErrorNote'
+import DemandPage from './pages/DemandPage'
 import NetworkPage from './pages/NetworkPage'
 import ProjectCreate from './pages/ProjectCreate'
 import ProjectList from './pages/ProjectList'
@@ -71,17 +72,6 @@ function TabPlaceholder({
       <p className="muted">Placeholder — arrives in {task}.</p>
       {children}
     </section>
-  )
-}
-
-function DemandTab() {
-  return (
-    <TabPlaceholder title="Demand" task="Task 4.5">
-      <p>
-        Counts CSV upload, per-row validation errors and the visible
-        &ldquo;assumed&rdquo; panel will render here.
-      </p>
-    </TabPlaceholder>
   )
 }
 
@@ -280,7 +270,7 @@ function ProjectPage() {
           targetJunctionId={project?.junction_id ?? null}
         />
       ) : null}
-      {activeTab === 'demand' ? <DemandTab /> : null}
+      {activeTab === 'demand' ? <DemandPage projectId={projectId} /> : null}
       {activeTab === 'run' ? <RunTab /> : null}
       {activeTab === 'plans' ? <PlansTab /> : null}
     </section>
