@@ -157,3 +157,8 @@ task will pick it up.
   = one intersection). Documented in api.md; loosen only if asked.
 - SUMO version drift dev-vs-container is recorded in assumptions N6; if
   versions differ materially, rerun the fixture evidence on the container.
+- Overpass was unreachable from the dev machine's network during Phase-4 QA
+  (HTTP 000 to overpass-api.de, 2026-12-07). The file-upload path is the
+  verified working route and the UI's Overpass failure message is the
+  designed fallback; re-verify live Overpass during the Phase-5
+  clean-machine check.
