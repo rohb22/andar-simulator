@@ -222,9 +222,16 @@ Display geometry for the viewer/editor:
              "lanes": [{"index": 0, "speed_kmh": 30.0, "allows": ["passenger"]}]}],
   "turns": [{"from_edge": "...", "to_edge": "...", "turn": "L",
              "from_label": "N", "to_label": "E"}],
-  "junction_id": "<selected>", "network_version": 2
+  "junction_id": "<selected>", "network_version": 2,
+  "warnings": []
 }
 ```
+
+`warnings` carries plain-language notes the viewer shows, e.g. an approach arm
+that is diagonal (bearing outside the N/E/S/W ±45° windows): it is rendered
+but **unlabelled**, listed here, and any demand upload for that junction is
+refused with `400 VALIDATION` carrying the same message — a diagonal arm is a
+human modelling decision, never guessed.
 `label` present only for edges touching the selected junction. Errors: `404`.
 
 ### GET /projects/{id}/network/edits
