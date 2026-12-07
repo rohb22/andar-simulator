@@ -117,10 +117,15 @@ class GehReport(BaseModel):
     pairs: list[GehPair]                     # turn="" at coarser levels
 
 class Phase(BaseModel):
-    name: str                                # e.g. "Northbound + Southbound", "X Street", "N left (protected)"
+    name: str                                # "Northbound", "X Street", "Arm 358358371#4"
     green_s: int
     left_turns: Literal["permitted"]
-    movements: list[list[str]]               # [[from_edge, to_edge], ...] served in this phase
+    movements: list[list[str]]               # [[from_edge, to_edge], ...] — all share ONE from_edge
+
+# A phase serves exactly ONE approach (one from_edge). One approach green at a
+# time means there is no opposing green movement, so its turns (including
+# lefts) cannot conflict — safety by construction, and the field instruction
+# stays a single unambiguous sentence: "hold northbound".
 
 class TimingPlan(BaseModel):
     cycle_s: int; yellow_s: float; all_red_s: float
@@ -244,30 +249,34 @@ human modelling decision, never guessed.
 `200` → `{"ops": [EditOp], "network_version": int}`
 
 ### GET /projects/{id}/phases
-The intersection's phase groups — which movements get green together.
+The intersection's phase plan: one phase per approach, in order.
 
-`200` → `{"phases": [{"id": "p1", "name": "Northbound + Southbound",
-  "movements": [["201", "-203"], ...]}, ...], "source": "stored" | "default",
-  "unassigned": [["from","to"], ...], "warnings": []}`
+`200` → `{"phases": [{"id": "p1", "name": "Northbound",
+  "movements": [["201", "-203"], ["201", "-204"], ...]}, ...],
+  "source": "stored" | "default", "unassigned": [["from","to"], ...],
+  "warnings": []}`
 
-With no custom plan stored, `source` is `"default"` and the two compass
-groups (N/S vs E/W) are returned, so the editor always opens on something
-sensible and the optimizer can run before anyone edits phases.
+With no stored plan, `source: "default"` returns one phase per incoming edge
+that has at least one real movement, ordered N, E, S, W then by edge id;
+`name` is the approach label when unambiguous else `"Arm <edge-id>"` (the
+human renames it in the editor). The optimizer can run before anyone edits.
 
 ### POST /projects/{id}/phases
 Body `{"phases": [{"id", "name", "movements"}]}` — the FULL list (same
 semantics as edits). Rules: every movement must exist at the target junction;
-a movement appears in at most one phase; a phase may not be empty; movements
-may deliberately be left unassigned (reported in `unassigned`, never green).
+**all movements in a phase must share one `from_edge`** ("a phase serves one
+approach"); a movement appears in at most one phase; a phase may not be
+empty; movements may deliberately be left unassigned (reported, never green).
 
-`200` → the stored list + `warnings` (e.g. two movements targeting the same
-exit lane in one phase — surfaced, never silently accepted).
-`400 VALIDATION` on unknown movement ids, listing the valid movements.
+`200` → the stored list + `warnings` (e.g. an approach with no movements).
+`400 VALIDATION` on unknown movement ids (listing valid ones) or a
+multi-approach phase (plain message naming the offending movement).
 
 `POST /optimize` and `POST /simulate` use the stored phase plan when present;
-otherwise the default two-street grouping. The enforced constraints are
-per-phase minimum green and the clearance per phase change; the operator-set
-cycle (when given) is split across the phase groups by demand.
+otherwise the per-approach default. Constraints: per-phase minimum green and
+clearance per phase change; the minimum feasible cycle is
+`K × (minimum green + clearance)`. The operator-set cycle (when given) is
+split across the phases by demand, never changed.
 
 ### POST /projects/{id}/network/edits
 Body: `{"ops": [EditOp]}` — the **full, complete** ops list (not a delta).
