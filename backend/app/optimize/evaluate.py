@@ -30,6 +30,19 @@ the outputs (Task 1.8). It needs `warmup_s`, `eval_s` and `junction_id`, which
 the runner contract does not carry, so `evaluate_plan` binds them with
 `functools.partial` when it is handed `None`.
 
+Besides the scalar metrics, `sim_runner` reports ``sim_pairs`` —
+``{(approach, turn): completed_count}`` for the evaluation window — because the
+GEH check (Task 2.12) needs simulated counts at the same movement granularity as
+full-format demand. `evaluate_across_seeds` averages those pairs across seeds
+into ``sim_pairs_mean``; a runner that reports no pairs (the fake runners in the
+tests) simply produces no ``sim_pairs_mean`` key rather than a fabricated one.
+
+The cache stores JSON, and JSON has no tuple keys. The payload therefore encodes
+``sim_pairs`` as a list of ``[approach, turn, count]`` triples and decodes it on
+a hit, so a cached run can never come back with stringified movement keys (which
+would silently make turn-level GEH compare the wrong things). Every other field
+round-trips unchanged.
+
 The cache interface (implemented by Task 2.11, duck-typed here on purpose so
 this module does not depend on that task):
 
@@ -45,11 +58,15 @@ from functools import partial
 from pathlib import Path
 
 from app import config
-from app.sim.metrics import summarize
+from app.sim.metrics import parse_vehroute, summarize
+from app.sim.network import load_net, turn_pairs
 from app.sim.run import SimRunner
 
 # Sub-folder of config.TMP_DIR that holds evaluation runs.
 _EVAL_RUN_DIRNAME = "eval"
+
+# Metrics key holding the simulated ``(approach, turn) -> completed`` counts.
+_SIM_PAIRS = "sim_pairs"
 
 # Objective terms, in the form the weights and metrics dicts use. Missing keys
 # are a caller bug, so `compute_score` names them instead of raising KeyError.
@@ -120,9 +137,38 @@ def sim_runner(
         0,  # begin: flows start at 0; warm-up is excluded in the metrics window
         end_s,
     )
-    return summarize(
+    metrics = summarize(
         net_path, junction_id, output.paths, warmup_s, eval_s, end_s
     )
+    metrics[_SIM_PAIRS] = _movement_counts(
+        output.paths["vehroute"], warmup_s, net_path, junction_id
+    )
+    return metrics
+
+
+def _movement_counts(vehroute_path, warmup_s: float, net_path, junction_id: str) -> dict:
+    """Completed vehicles per ``(approach label, turn)`` in the evaluation window.
+
+    `parse_vehroute` counts ``(first_edge, last_edge)`` pairs — the two edges of
+    every embedded flow route (Task 1.6). `turn_pairs` supplies the label and
+    turn of each such movement, so the same geometry that built the demand
+    attributes the simulated count (Task 1.5). A pair the junction does not
+    offer is skipped: it cannot be a movement of this intersection.
+    """
+    net = load_net(net_path)
+    by_edges = {
+        (pair.from_edge_id, pair.to_edge_id): (pair.from_label, pair.turn)
+        for pair in turn_pairs(net, junction_id)
+    }
+    counts: dict[tuple[str, str], int] = {}
+    for (first_edge, last_edge), count in parse_vehroute(
+        vehroute_path, warmup_s
+    ).items():
+        movement = by_edges.get((first_edge, last_edge))
+        if movement is None:
+            continue
+        counts[movement] = counts.get(movement, 0) + count
+    return counts
 
 
 def _run_dir(scenario, seed: int) -> Path:
@@ -179,6 +225,7 @@ def evaluate_plan(
         )
         cached_metrics = cache.get(key)
         if cached_metrics is not None:
+            cached_metrics = _decode_payload(cached_metrics)
             return {
                 "label": scenario.label,
                 "seed": seed,
@@ -200,7 +247,7 @@ def evaluate_plan(
     if cache is not None:
         # Only the expensive part (SUMO metrics) is cached; the score follows
         # from the weights in force now.
-        cache.put(key, metrics)
+        cache.put(key, _encode_payload(metrics))
 
     return {
         "label": scenario.label,
@@ -210,6 +257,34 @@ def evaluate_plan(
         "weights": dict(weights),
         "cached": False,
     }
+
+
+def _encode_payload(metrics: dict) -> dict:
+    """JSON-safe copy of `metrics` for the cache (tuple keys are not JSON).
+
+    ``sim_pairs`` is the only tuple-keyed field. It becomes a list of
+    ``[approach, turn, count]`` triples, sorted so equal metrics always encode
+    to the same bytes; everything else is passed through untouched.
+    """
+    payload = dict(metrics)
+    pairs = payload.get(_SIM_PAIRS)
+    if pairs is not None:
+        payload[_SIM_PAIRS] = [
+            [approach, turn, count]
+            for (approach, turn), count in sorted(pairs.items())
+        ]
+    return payload
+
+
+def _decode_payload(payload: dict) -> dict:
+    """Undo `_encode_payload` after a cache hit, restoring tuple movement keys."""
+    metrics = dict(payload)
+    pairs = metrics.get(_SIM_PAIRS)
+    if isinstance(pairs, list):
+        metrics[_SIM_PAIRS] = {
+            (approach, turn): count for approach, turn, count in pairs
+        }
+    return metrics
 
 
 def _sample_std(values: list[float]) -> float:
@@ -251,6 +326,25 @@ def _metrics_mean(per_seed_metrics: list[dict]) -> dict:
         ):
             means[name] = math.fsum(values) / len(values)
     return means
+
+
+def _sim_pairs_mean(per_seed_metrics: list[dict]) -> dict | None:
+    """Mean simulated count per ``(approach, turn)`` across the seeds, or None.
+
+    ``None`` means no seed reported ``sim_pairs`` (a runner that cannot produce
+    per-movement counts), which the optimizer must report as ``no_data`` rather
+    than invent a validation result. A movement present on one seed but not
+    another is averaged with 0 for the seeds that did not report it: no seed's
+    silence may be read as "this movement did not exist".
+    """
+    pairs = [metrics.get(_SIM_PAIRS) for metrics in per_seed_metrics]
+    if not pairs or any(entry is None for entry in pairs):
+        return None
+    keys = sorted(set().union(*(set(entry) for entry in pairs)))
+    return {
+        key: math.fsum(entry.get(key, 0.0) for entry in pairs) / len(pairs)
+        for key in keys
+    }
 
 
 def evaluate_across_seeds(
@@ -303,7 +397,7 @@ def evaluate_across_seeds(
     ]
     scores = [run["score"] for run in runs]
 
-    return {
+    result = {
         "label": scenario.label,
         "seeds": seeds,
         "runs": runs,
@@ -314,3 +408,9 @@ def evaluate_across_seeds(
         "weights": dict(weights),
         "cache_hits": sum(1 for run in runs if run["cached"]),
     }
+    # Only present when the runner actually reported per-movement counts: an
+    # absent key is what tells the optimizer "GEH: no data, do not invent it".
+    sim_pairs_mean = _sim_pairs_mean([run["metrics"] for run in runs])
+    if sim_pairs_mean is not None:
+        result["sim_pairs_mean"] = sim_pairs_mean
+    return result

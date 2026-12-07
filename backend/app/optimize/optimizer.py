@@ -1,0 +1,531 @@
+"""Optimize one time-of-day period: before vs candidates → the best plan (Task 2.13).
+
+One call per period, reusing the modules that own each step:
+
+1. **Period assignment** — ``store.period_for_bin`` (Task 2.2) puts whole count
+   bins into one period. No bin for this period is ``no_data``: the period is
+   refused with the AGENTS.md §7 message, never filled with invented demand.
+2. **Flows once** — ``flows.build_period_flows`` (Task 2.4) writes the period's
+   average-rate flows for ``warmup + eval`` seconds. The same file is used by
+   every scenario of the period.
+3. **Before** — ``baseline.before_scenario`` (Task 2.9) evaluated across
+   ``cfg.SEEDS`` (Task 2.10), cached by content hash (Task 2.11).
+4. **Webster baseline** — ``webster.pcu_rates_by_approach`` +
+   ``webster_two_phase`` (Task 2.6) from the period's own rows and the
+   junction's lane counts. A saturated intersection is clamped to
+   ``cfg.MAX_CYCLE_S`` and flagged, never silently presented as feasible.
+5. **Candidates** — ``candidates.generate_candidates`` (Task 2.7), each
+   evaluated across the same seeds; the **lowest mean score** wins. An
+   operator-set cycle stays fixed (Task 2.7 never varies it), so only the split
+   is searched.
+6. **Validation** — ``geh.geh_report`` (Task 2.12) at the granularity the upload
+   actually supports (``geh_level(demand_format)``), against the observed
+   totals of this period's own bins. No simulated per-movement counts means
+   ``no_data`` — never a fabricated pass.
+
+Honesty carried with every result (AGENTS.md §7, §9, §10):
+
+* ``weights`` — the objective in force, stored with the numbers it produced;
+* ``demand_basis`` and ``assumptions`` — verbatim from the upload/expansion, so
+  a result built on assumed splits says so;
+* ``cycle_source`` — ``"webster"`` or ``"operator"``, so a reader can tell who
+  chose the cycle;
+* ``warning`` — present only when no candidate beat the before scenario.
+
+Two implementation notes:
+
+* Every run also loads a generated ``vtypes.add.xml``: the flows name vehicle
+  types (``type="car"``, Task 1.6), and SUMO refuses a run whose flows name a
+  type it does not know. The vType file is a mandatory input, not an override,
+  so it is prepended to every scenario's additional files.
+* For an unsignalized junction the ``traffic_light`` enforcer variant (Task 2.8)
+  is rebuilt **once per period**, not once per candidate: the rebuild is a pure
+  function of the plain network, and AGENTS.md §11 caps compute. The per-plan
+  program file is still written before each evaluation, and the run cache is
+  keyed on the net each scenario actually runs.
+* A program loaded from an additional file needs a **new** ``programID`` (SUMO
+  docs, Traffic Lights: "This must be a new program name for the traffic light
+  id"; the last loaded program is the active one). `tls.write_program_additional`
+  reuses the net's program id, which SUMO 1.26 rejects with "Another logic with
+  id … exists", so `_relabel_program` rewrites that one attribute here instead
+  of changing the committed writer. This is the only place Task 2.13 touches
+  another module's output, and it is reported in the task's commit message.
+
+The work directory is ``<net folder>/optimize/<period id>`` (the CLI puts the net
+under its ``--out``), so a run's flows, program files and rebuilt net stay next
+to the network they belong to instead of in a shared scratch folder.
+"""
+
+import time
+from dataclasses import asdict, replace
+from pathlib import Path
+from xml.etree import ElementTree
+
+from app.demand.flows import _covered_seconds, build_period_flows
+from app.demand.store import period_for_bin
+from app.optimize.baseline import (
+    SIGNALIZED_TYPE,
+    before_scenario,
+    candidate_scenario,
+)
+from app.optimize.candidates import generate_candidates
+from app.optimize.evaluate import evaluate_across_seeds
+from app.optimize.geh import geh_level, geh_report
+from app.optimize.tls import enforcer_net, junction_type
+from app.optimize.webster import (
+    WebsterUnsatError,
+    pcu_rates_by_approach,
+    webster_two_phase,
+)
+from app.sim.network import junction_approaches, load_net
+from app.sim.vtypes import write_vtypes
+
+# How many candidates the result reports, best first (Task 2.13). A report
+# length, not a model parameter, so it lives here rather than in config.py.
+TOP_CANDIDATES = 10
+
+# The upload formats (Task 2.1) whose pipeline this module understands.
+_SUPPORTED_FORMATS = ("full", "simple_approach", "simple_intersection")
+
+# programID given to every plan written into an additional file. SUMO requires a
+# NEW program name there (the net's own program keeps its id), and it activates
+# the last program loaded. Constant because only one plan's file is loaded per
+# run; the program's bytes (the phases) are what distinguish candidate runs.
+PLAN_PROGRAM_ID = "andar_plan"
+
+# AGENTS.md §7 wording, reused by the parser-facing messages.
+_NO_DEMAND_HINT = "provide data (AGENTS §7: do not invent demand)"
+
+
+def optimize_period(
+    net_path,
+    plain_prefix,
+    junction_id: str,
+    rows,
+    period: tuple,
+    cfg,
+    cache,
+    runner=None,
+    demand_format: str = "full",
+    assumptions: list = [],
+    fixed_cycle_s: int | None = None,
+) -> dict:
+    """Optimize one ``config.PERIODS`` entry; return the result dict.
+
+    `rows` are full-format ``CountsRow`` objects — real full-format data or the
+    Task 2.3 expansion of simple data; this function cannot tell them apart.
+    `demand_format` is the *upload's* format and decides the GEH granularity and
+    the reported ``demand_basis``. `assumptions` is carried verbatim into the
+    result. `fixed_cycle_s` is an operator-set cycle (e.g. 180 s): Webster then
+    only splits it and every candidate keeps it.
+
+    `runner` follows the Task 2.10 contract (``None`` = run SUMO), so tests can
+    inject canned metrics. `cache` is the Task 2.11 run cache (``None`` = off).
+
+    Returns either ``{"status": "no_data" | "saturated", "message", …}`` or a
+    complete result with ``before``, ``after``, ``plan``, ``candidates_top10``,
+    ``weights``, ``seeds``, ``validation``, ``demand_basis``, ``assumptions``,
+    ``cycle_source``, ``cache_hits`` and ``wall_time_s``.
+    """
+    if demand_format not in _SUPPORTED_FORMATS:
+        raise ValueError(
+            f"unknown demand format {demand_format!r}; expected one of "
+            + ", ".join(_SUPPORTED_FORMATS)
+        )
+
+    started = time.perf_counter()
+    period_id, label, window_start, window_end = period
+    window = f"{window_start}-{window_end}"
+
+    # 1. Whole bins only, by the Task 2.2 rule; nothing assigned means nothing
+    #    was counted, and this period must be refused rather than guessed.
+    assigned = [
+        row
+        for row in rows
+        if period_for_bin(row.time_start_s, row.time_end_s) == period_id
+    ]
+    if not assigned:
+        return {
+            "status": "no_data",
+            "period_id": period_id,
+            "period_label": label,
+            "window": window,
+            "message": (
+                f"no counts for period {period_id} ({label} {window}) — "
+                f"{_NO_DEMAND_HINT}"
+            ),
+            "demand_basis": _demand_basis(demand_format),
+            "assumptions": list(assumptions),
+        }
+
+    weights = dict(cfg.SCORE_WEIGHTS)
+    seeds = list(cfg.SEEDS)
+    net = load_net(net_path)
+    workdir = Path(net_path).parent / "optimize" / period_id
+
+    # 2. Build the period's flows exactly once; every scenario shares them.
+    routes_path = build_period_flows(
+        net,
+        junction_id,
+        assigned,
+        period,
+        cfg.WARMUP_S,
+        cfg.EVAL_S,
+        workdir / "flows.rou.xml",
+    )
+    # The flows name vTypes, so every run must load their definitions.
+    vtypes_path = write_vtypes(workdir / "vtypes.add.xml")
+    # The same union-of-bins duration the flows were averaged over; using it for
+    # the observed counts keeps the GEH rescale consistent with the demand rate.
+    covered_seconds = _covered_seconds(assigned)
+
+    # 3. The "before" scenario (existing program, or no signal at all).
+    before = before_scenario(net_path, junction_id)
+    _add_vtypes(before, vtypes_path)
+    before_result = _evaluate(
+        runner, before, routes_path, seeds, cfg, junction_id, weights, cache
+    )
+
+    # 4. Webster baseline from this period's own demand.
+    webster = _webster_plan(
+        net, junction_id, assigned, covered_seconds, cfg, fixed_cycle_s
+    )
+    if isinstance(webster, dict):  # saturated beyond what a two-phase plan can serve
+        return {
+            "status": "saturated",
+            "period_id": period_id,
+            "period_label": label,
+            "window": window,
+            "message": webster["message"],
+            "demand_basis": _demand_basis(demand_format),
+            "assumptions": list(assumptions),
+            "before": before_result,
+            "weights": weights,
+            "seeds": seeds,
+            "cache_hits": before_result["cache_hits"],
+            "wall_time_s": round(time.perf_counter() - started, 1),
+        }
+    plan, saturated, notes = webster
+
+    # 5. Candidates around the Webster plan; the lowest mean score wins.
+    candidates = generate_candidates(plan, cfg, cfg.MAX_CANDIDATES)
+    candidate_net = _candidate_net(net_path, plain_prefix, junction_id, workdir)
+    candidate_workdir = workdir / "candidates"
+
+    evaluations = []
+    for candidate in candidates:
+        scenario = candidate_scenario(
+            candidate_net, plain_prefix, junction_id, candidate, candidate_workdir
+        )
+        _relabel_program(scenario.additional_paths)
+        _add_vtypes(scenario, vtypes_path)
+        evaluations.append(
+            (
+                candidate,
+                _evaluate(
+                    runner,
+                    scenario,
+                    routes_path,
+                    seeds,
+                    cfg,
+                    junction_id,
+                    weights,
+                    cache,
+                ),
+            )
+        )
+
+    best_plan, after = min(evaluations, key=lambda entry: entry[1]["score_mean"])
+
+    # 6. GEH at the upload's own granularity, against this period's counts.
+    validation = _validation(
+        assigned, after, demand_format, cfg.EVAL_S, covered_seconds
+    )
+
+    cache_hits = before_result["cache_hits"] + sum(
+        evaluation["cache_hits"] for _plan, evaluation in evaluations
+    )
+    top = sorted(
+        (
+            {
+                "plan": candidate,
+                "score_mean": evaluation["score_mean"],
+                "score_std": evaluation["score_std"],
+            }
+            for candidate, evaluation in evaluations
+        ),
+        key=lambda entry: entry["score_mean"],
+    )[:TOP_CANDIDATES]
+
+    result = {
+        "status": "complete",
+        "period_id": period_id,
+        "period_label": label,
+        "window": window,
+        "demand_basis": _demand_basis(demand_format),
+        "assumptions": list(assumptions),
+        "weights": weights,
+        "seeds": seeds,
+        "before": before_result,
+        "after": after,
+        "plan": best_plan,
+        "cycle_source": best_plan.cycle_source,
+        "saturated": saturated,
+        "candidates_top10": top,
+        "candidates_evaluated": len(evaluations),
+        "validation": validation,
+        "cache_hits": cache_hits,
+        "wall_time_s": round(time.perf_counter() - started, 1),
+    }
+    if notes:
+        result["notes"] = notes
+    if after["score_mean"] > before_result["score_mean"]:
+        # AGENTS.md §9/§13: a worse candidate is reported, never quietly dropped.
+        result["warning"] = (
+            "no candidate improved on the before scenario — inspect demand, "
+            "caps, and the network"
+        )
+    return result
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+
+def _demand_basis(demand_format: str) -> str:
+    """Plain-language origin of the demand, carried with every result."""
+    return (
+        "observed (full)"
+        if demand_format == "full"
+        else "observed totals + assumed splits"
+    )
+
+
+def normalise_net_for_cache(net_path) -> Path:
+    """Drop netconvert's generation banner so an identical net hashes identically.
+
+    netconvert's `.net.xml` starts with an XML comment carrying the generation
+    timestamp and the absolute output paths, so two rebuilds of the same network
+    differ in those bytes. The run cache (Task 2.11) hashes the net file, which
+    would therefore miss on every rebuild and never answer a later CLI run
+    (AGENTS.md §11: cache by network, demand, plan and seed). The banner is a
+    comment — no simulation meaning — so removing it changes nothing about the
+    network, only what the cache can recognise.
+
+    Rewritten in place and returned for chaining.
+    """
+    path = Path(net_path)
+    text = path.read_text(encoding="utf-8")
+    start = text.find("<!--")
+    end = text.find("-->")
+    if start != -1 and end != -1 and start < end:
+        # newline="" keeps the file's own line endings byte-for-byte.
+        path.write_text(text[:start] + text[end + 3 :], encoding="utf-8", newline="")
+    return path
+
+
+def _relabel_program(additional_paths) -> None:
+    """Give a plan's ``<tlLogic>`` a programID the network does not already use.
+
+    SUMO requires a NEW program name for a program defined in an additional file
+    ("This must be a new program name for the traffic light id" — Traffic Lights
+    docs) and activates the last program loaded. Writing the net's own programID
+    makes SUMO refuse the run: "Another logic with id '1' and programID '0'
+    exists". Only that attribute changes; the phases, program type and ids the
+    net requires stay exactly as `tls.write_program_additional` wrote them.
+    """
+    for path in additional_paths:
+        path = Path(path)
+        if not path.name.endswith("_program.add.xml"):
+            continue
+        tree = ElementTree.parse(path)
+        root = tree.getroot()
+        for logic in root.findall("tlLogic"):
+            logic.set("programID", PLAN_PROGRAM_ID)
+        tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
+def _add_vtypes(scenario, vtypes_path: Path) -> None:
+    """Prepend the mandatory vType definitions to a scenario's additional files.
+
+    `build_period_flows` writes ``<flow type="car">``; SUMO fails a run whose
+    flows name an unknown vType. The vtypes file is not an override of the
+    network, which is what ``Scenario.additional_paths`` otherwise lists, so it
+    is added here rather than pretending the scenario owns it.
+    """
+    scenario.additional_paths = [Path(vtypes_path)] + list(scenario.additional_paths)
+
+
+def _evaluate(
+    runner, scenario, routes_path, seeds, cfg, junction_id, weights, cache
+) -> dict:
+    """`evaluate_across_seeds` with this project's window, keyed on the run net.
+
+    The cache key is built from ``scenario.net_path`` — the net the run actually
+    loads (a candidate may run a rebuilt enforcer variant) — so two different
+    networks can never share one cache entry (AGENTS.md §11).
+    """
+    return evaluate_across_seeds(
+        runner,
+        scenario,
+        routes_path,
+        seeds,
+        warmup_s=cfg.WARMUP_S,
+        eval_s=cfg.EVAL_S,
+        end_s=cfg.WARMUP_S + cfg.EVAL_S,
+        net_path=scenario.net_path,
+        junction_id=junction_id,
+        weights=weights,
+        cache=cache,
+    )
+
+
+def _candidate_net(net_path, plain_prefix, junction_id: str, workdir: Path) -> Path:
+    """The net candidates run on: the base net unless it must be converted.
+
+    An unsignalized junction needs the `traffic_light` enforcer variant (Task
+    2.8) before a program can be written. It is rebuilt once here, because the
+    rebuild depends only on the plain network — rebuilding it per candidate
+    would repeat identical netconvert work for every plan (AGENTS.md §11).
+    """
+    if junction_type(net_path, junction_id) == SIGNALIZED_TYPE:
+        return Path(net_path)
+    variant = Path(
+        enforcer_net(net_path, plain_prefix, junction_id, workdir / "enforcer")[
+            "net_path"
+        ]
+    )
+    # Rebuilt by netconvert, so it carries a fresh banner; normalise it or the
+    # cache key would change on every period of every run.
+    return normalise_net_for_cache(variant)
+
+
+def _webster_plan(net, junction_id, assigned, covered_seconds, cfg, fixed_cycle_s):
+    """Webster's two-phase plan, or a ``{"message"}`` dict when unservable.
+
+    A saturated intersection (``WebsterUnsatError``) is retried at
+    ``cfg.MAX_CYCLE_S`` and flagged ``saturated``: the honest response to
+    demand the two phases cannot size is the longest allowed cycle plus a
+    warning, not a plan that pretends to be feasible. An operator-set cycle is
+    never replaced — if it cannot serve the demand the period is refused.
+
+    Returns ``(TimingPlan, saturated: bool, notes: list[str])`` or
+    ``{"message": str}``.
+    """
+    pcu_by_approach = pcu_rates_by_approach(assigned, covered_seconds)
+    lanes_by_approach = {
+        approach.label: approach.lane_count
+        for approach in junction_approaches(net, junction_id)
+    }
+    notes: list[str] = []
+
+    try:
+        return (
+            webster_two_phase(
+                pcu_by_approach, lanes_by_approach, cfg, fixed_cycle_s=fixed_cycle_s
+            ),
+            False,
+            notes,
+        )
+    except WebsterUnsatError as error:
+        if fixed_cycle_s is not None:
+            return {
+                "message": (
+                    f"operator cycle {fixed_cycle_s} s cannot serve this period's "
+                    f"demand: {error}. Choose a longer cycle or check the counts "
+                    "(the operator's cycle is never silently replaced)"
+                )
+            }
+        notes.append(
+            f"Webster could not size a free cycle ({error}); clamped to "
+            f"{cfg.MAX_CYCLE_S} s and flagged saturated"
+        )
+
+    try:
+        plan = webster_two_phase(
+            pcu_by_approach, lanes_by_approach, cfg, fixed_cycle_s=cfg.MAX_CYCLE_S
+        )
+    except WebsterUnsatError as error:
+        return {
+            "message": (
+                f"demand exceeds capacity even at the {cfg.MAX_CYCLE_S} s maximum "
+                f"cycle: {error}. Reduce demand or add capacity before planning"
+            )
+        }
+    # A clamped Webster cycle is still Webster's, not an operator's choice.
+    return replace(plan, cycle_source="webster"), True, notes
+
+
+def _validation(
+    assigned, after: dict, demand_format: str, eval_s, covered_seconds: int
+) -> dict:
+    """GEH report at the upload's own granularity, or an honest ``no_data``."""
+    level = geh_level(demand_format)
+    obs_counts = _observed_counts(assigned, demand_format)
+    sim_pairs_mean = after.get("sim_pairs_mean")
+    if sim_pairs_mean is None:
+        # No simulated movement counts (an injected runner, or a cached payload
+        # from one): comparing nothing is not a pass (AGENTS.md §10).
+        return {
+            "status": "no_data",
+            "level": level,
+            "pct_under_5": 0.0,
+            "pairs": [],
+            "note": (
+                "the run reported no per-movement counts, so GEH was not "
+                "computed — no validation result is invented"
+            ),
+        }
+    return geh_report(obs_counts, sim_pairs_mean, level, eval_s, covered_seconds)
+
+
+def _observed_counts(assigned, demand_format: str) -> dict:
+    """This period's uploaded counts, aggregated at the data's OWN granularity.
+
+    Full data can speak per ``(approach, turn)``; ``simple_approach`` only per
+    approach; ``simple_intersection`` only as one total. Summing the (expanded)
+    rows at that granularity reproduces the uploaded counts exactly, because the
+    Task 2.3 expansion conserves every vehicle.
+    """
+    if demand_format == "full":
+        totals: dict = {}
+        for row in assigned:
+            key = (row.approach, row.turn)
+            totals[key] = totals.get(key, 0) + row.count
+        return totals
+    if demand_format == "simple_approach":
+        totals = {}
+        for row in assigned:
+            totals[row.approach] = totals.get(row.approach, 0) + row.count
+        return totals
+    # simple_intersection: one comparison of the intersection totals.
+    return {None: sum(row.count for row in assigned)}
+
+
+def result_for_json(result: dict) -> dict:
+    """JSON-ready copy of one period result (dataclasses → dicts, keys → str).
+
+    The in-memory result keeps `TimingPlan`/`Assumption` objects so later code
+    can read attributes; exporting must not depend on the caller remembering to
+    convert them. A tuple key (``sim_pairs``' ``(approach, turn)``) becomes
+    ``"N/T"`` — JSON object keys must be strings, and the joined form stays
+    readable instead of turning into a Python repr.
+    """
+    if isinstance(result, dict):
+        return {
+            (_key_text(key)): result_for_json(value)
+            for key, value in result.items()
+        }
+    if isinstance(result, (list, tuple)):
+        return [result_for_json(value) for value in result]
+    if hasattr(result, "__dataclass_fields__"):
+        return result_for_json(asdict(result))
+    return result
+
+
+def _key_text(key) -> str:
+    """One dict key as a JSON object key (tuple keys join their parts)."""
+    if isinstance(key, tuple):
+        return "/".join(str(part) for part in key)
+    return str(key)

@@ -1,0 +1,310 @@
+"""Tests for the per-period optimizer orchestration (Task 2.13).
+
+No SUMO here: `optimize_period` takes an injected runner (the Task 2.10
+contract), so every score is arithmetic on canned metrics. Networks are built in
+pytest's `tmp_path` from the committed fixture, and the optimizer's own workdir
+sits next to that net, so nothing is written under `data/`.
+
+The fake runner is deliberately plan-dependent: it reads the NS green/cycle back
+from the signal program the scenario was given and scores the plan from it. That
+makes "picks the lowest mean score" a real assertion — the chosen plan is not
+just the first or the last candidate in the list.
+
+Canned arithmetic (weights ``{1, 1, 0.05}``):
+
+    score = 1*avg_delay_s + 1*avg_queue_veh - 0.05*throughput_vph
+          = (|cycle - 55| + 10) + 1.0 - 25.0
+          = |cycle - 55| - 14.0
+
+The AM fixture demand gives a small flow ratio, so Webster's free cycle is
+clamped to ``MIN_CYCLE_S = 45`` and the candidate cycles are ``45, 55, 65``: the
+55 s candidates therefore win, proving the pick is a comparison rather than a
+position.
+
+The observed/simulated counts are chosen so the GEH check is exercised for real:
+the AM rows cover one hour (3600 s) and the eval window is 1800 s, so observed
+counts are halved before comparison; the fake simulated counts are exactly that
+half, so every pair has GEH 0 and the report is ``matches``.
+"""
+
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pytest
+
+from app import config
+from app.demand.csv_parse import CountsRow
+from app.demand.expand import Assumption
+from app.optimize.optimizer import optimize_period
+from app.sim.build_net import build_from_osm
+
+FIXTURE_OSM = Path(__file__).resolve().parent / "fixtures" / "crossing.osm.xml"
+JUNCTION_ID = "1"
+
+PERIOD_BY_ID = {period[0]: period for period in config.PERIODS}
+AM_PERIOD = PERIOD_BY_ID["am_peak"]
+MIDDAY_PERIOD = PERIOD_BY_ID["midday"]
+
+# Windows in seconds (07:00-08:00 and 17:00-18:00).
+_AM_WINDOW = (7 * 3600, 8 * 3600)
+_PM_WINDOW = (17 * 3600, 18 * 3600)
+
+# The cycle the fake runner likes best; it is one of the candidate cycles of a
+# 45 s Webster plan but is NOT the base plan (which is 45 s).
+BEST_CYCLE_S = 55
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """Build the fixture network once: ``(net_path, plain_prefix)``."""
+    root = tmp_path_factory.mktemp("optimizer_net")
+    net_path = build_from_osm(FIXTURE_OSM, root / "net", root / "plain" / "base")
+    return net_path, root / "plain" / "base"
+
+
+def _movements(window: tuple[int, int], scale: int = 1) -> list[CountsRow]:
+    """A small full-format period: three turns per approach, one class."""
+    rows: list[CountsRow] = []
+    for approach, through in (("N", 150), ("E", 100), ("S", 100), ("W", 100)):
+        for turn, count in (("T", through), ("L", 20), ("R", 20)):
+            rows.append(
+                CountsRow(
+                    None,
+                    approach,
+                    turn,
+                    window[0],
+                    window[1],
+                    "car",
+                    count * scale,
+                )
+            )
+    return rows
+
+
+def _program_cycle(additional_paths) -> int | None:
+    """Cycle length of the written signal program, or None for the before run."""
+    program = next(
+        (
+            Path(path)
+            for path in additional_paths
+            if str(path).endswith("_program.add.xml")
+        ),
+        None,
+    )
+    if program is None:
+        return None
+    phases = (
+        ElementTree.parse(program).getroot().find("tlLogic").findall("phase")
+    )
+    return int(round(sum(float(phase.get("duration")) for phase in phases)))
+
+
+def _sim_pairs(rows: list[CountsRow]) -> dict:
+    """Simulated movement counts that exactly match the rescaled observed ones."""
+    totals: dict[tuple[str, str], int] = {}
+    for row in rows:
+        key = (row.approach, row.turn)
+        totals[key] = totals.get(key, 0) + row.count
+    # eval_s / covered_seconds = 1800 / 3600 = 0.5 for the one-hour fixture bins.
+    return {key: round(total * 0.5) for key, total in totals.items()}
+
+
+class FakeRunner:
+    """Injected runner: plan-dependent canned metrics, no SUMO.
+
+    The score is ``|cycle - 55|`` plus a constant, so the optimizer can only
+    reach the right answer by comparing the candidates it evaluated.
+    """
+
+    def __init__(self, sim_pairs: dict):
+        self.sim_pairs = sim_pairs
+        self.calls: list[dict] = []
+
+    def __call__(
+        self, net_path, routes_path, additional_paths, out_dir, seed, end_s
+    ) -> dict:
+        cycle = _program_cycle([Path(path) for path in additional_paths])
+        self.calls.append(
+            {
+                "net_path": Path(net_path),
+                "additional_paths": [Path(path) for path in additional_paths],
+                "seed": seed,
+                "cycle": cycle,
+            }
+        )
+        # No program means the before scenario: the worst possible number.
+        delay = 90.0 if cycle is None else float(abs(cycle - BEST_CYCLE_S) + 10)
+        return {
+            "avg_delay_s": delay,
+            "avg_queue_veh": 1.0,
+            "throughput_vph": 500.0,
+            "max_queue_veh": 2.0,
+            "inserted": 300,
+            "completed": 250,
+            "teleports": 0,
+            "collisions": 0,
+            "sim_pairs": dict(self.sim_pairs),
+        }
+
+
+def _optimize(
+    built: tuple[Path, Path],
+    period: tuple,
+    rows: list[CountsRow],
+    runner: FakeRunner,
+    **kwargs,
+) -> dict:
+    net_path, plain_prefix = built
+    return optimize_period(
+        net_path,
+        plain_prefix,
+        JUNCTION_ID,
+        rows,
+        period,
+        config,
+        None,  # no cache: every seed really calls the runner
+        runner=runner,
+        **kwargs,
+    )
+
+
+def test_optimize_period_picks_the_lowest_score_candidate(
+    built: tuple[Path, Path],
+) -> None:
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+
+    result = _optimize(built, AM_PERIOD, rows, runner)
+
+    assert result["status"] == "complete"
+    assert result["period_id"] == "am_peak"
+    assert result["window"] == "07:00-09:00"
+
+    # Every seed was evaluated for the before scenario and for each candidate.
+    assert len(runner.calls) > len(config.SEEDS)
+    assert [call["seed"] for call in runner.calls[: len(config.SEEDS)]] == list(
+        config.SEEDS
+    )
+
+    # The best candidate is the one the fake runner likes, not the base plan:
+    # Webster's cycle is clamped to MIN_CYCLE_S (45 s) here.
+    chosen = result["plan"]
+    assert chosen.cycle_s == BEST_CYCLE_S
+    assert result["cycle_source"] == chosen.cycle_source == "webster"
+    assert result["candidates_top10"][0]["plan"].cycle_s == BEST_CYCLE_S
+    assert (
+        result["candidates_top10"][0]["score_mean"] == result["after"]["score_mean"]
+    )
+
+    # The pick is the minimum: sorting the reported candidates ascending and
+    # taking the first agrees with `after`, and no candidate is better than it.
+    reported = [entry["score_mean"] for entry in result["candidates_top10"]]
+    assert reported == sorted(reported)
+    assert result["after"]["score_mean"] == min(reported)
+    assert result["candidates_evaluated"] >= len(result["candidates_top10"])
+    assert len(result["candidates_top10"]) <= 10
+
+    # before (no program, delay 90) vs after (|55 - 55| + 10 = 10):
+    #   before score = 90 + 1 - 25 = 66
+    #   after  score = 10 + 1 - 25 = -14
+    assert result["before"]["score_mean"] == pytest.approx(66.0)
+    assert result["after"]["score_mean"] == pytest.approx(-14.0)
+    assert result["after"]["score_mean"] < result["before"]["score_mean"]
+    assert "warning" not in result
+
+    # The objective, the basis and the seeds are stored with the numbers.
+    assert result["weights"] == config.SCORE_WEIGHTS
+    assert result["seeds"] == list(config.SEEDS)
+    assert result["demand_basis"] == "observed (full)"
+    assert result["assumptions"] == []
+
+    # GEH at the data's own granularity: full format -> turn level, and the
+    # canned simulated counts match the rescaled observed ones exactly.
+    assert result["validation"]["level"] == "turn"
+    assert result["validation"]["status"] == "matches"
+    assert result["validation"]["pct_under_5"] == 100.0
+    # Simulated counts are averaged across the seeds (identical here).
+    assert result["after"]["sim_pairs_mean"][("N", "T")] == 75
+
+    # No SUMO ran, so no cache was consulted.
+    assert result["cache_hits"] == 0
+    assert result["wall_time_s"] >= 0.0
+
+
+def test_no_data_period_is_refused_with_the_agents_message(
+    built: tuple[Path, Path],
+) -> None:
+    runner = FakeRunner({})
+    # Only AM rows: midday has no counts at all.
+    result = _optimize(built, MIDDAY_PERIOD, _movements(_AM_WINDOW), runner)
+
+    assert result["status"] == "no_data"
+    assert result["period_id"] == "midday"
+    assert "no counts for period midday" in result["message"]
+    assert "AGENTS §7: do not invent demand" in result["message"]
+    # Nothing was simulated and no plan was invented for the empty period.
+    assert runner.calls == []
+    assert "plan" not in result
+    assert "validation" not in result
+
+
+def test_operator_cycle_is_held_fixed_across_every_candidate(
+    built: tuple[Path, Path],
+) -> None:
+    rows = _movements(_PM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+
+    result = _optimize(
+        built, PERIOD_BY_ID["pm_peak"], rows, runner, fixed_cycle_s=180
+    )
+
+    assert result["status"] == "complete"
+    assert result["plan"].cycle_s == 180
+    assert result["cycle_source"] == "operator"
+    assert result["plan"].cycle_source == "operator"
+    # Task 2.7 never varies an operator-set cycle: every candidate keeps 180 s.
+    assert all(entry["plan"].cycle_s == 180 for entry in result["candidates_top10"])
+    # Every simulated candidate program summed to exactly the operator's cycle.
+    assert {call["cycle"] for call in runner.calls if call["cycle"] is not None} == {
+        180
+    }
+    # The greens still sum into the cycle (8 s of clearance per cycle).
+    greens = {phase.street: phase.green_s for phase in result["plan"].phases}
+    assert greens["NS"] + greens["EW"] + 8 == 180
+
+
+def test_simple_format_result_carries_the_basis_and_assumptions(
+    built: tuple[Path, Path],
+) -> None:
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+    assumptions = [
+        Assumption(
+            "turn_split",
+            "no turn breakdown in data — assumed split",
+            editable=True,
+            values={"T": 0.7, "R": 0.15, "L": 0.15},
+        ),
+        Assumption(
+            "class_all_car",
+            "no class breakdown in data — all counted vehicles simulated as 'car'",
+            editable=False,
+        ),
+    ]
+
+    result = _optimize(
+        built,
+        AM_PERIOD,
+        rows,
+        runner,
+        demand_format="simple_approach",
+        assumptions=assumptions,
+    )
+
+    assert result["status"] == "complete"
+    assert result["demand_basis"] == "observed totals + assumed splits"
+    # Carried verbatim: the same objects, so the UI can show the exact values.
+    assert result["assumptions"] == assumptions
+    # Granularity follows the upload: simple_approach validates per approach.
+    assert result["validation"]["level"] == "approach"
+    assert result["validation"]["status"] == "matches"
