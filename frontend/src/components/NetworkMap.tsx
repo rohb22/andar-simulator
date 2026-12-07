@@ -3,9 +3,11 @@
  *
  * - Edges: a `Polyline` per `Edge.shape`, stroked with `laneColor(lane_count)`
  *   and a hover tooltip carrying name / lanes / speed / one-way / id verbatim.
- * - Junctions: `CircleMarker`s; the TARGET junction (`project.junction_id`,
- *   falling back to the network's own `junction_id`) is larger, orange, and
- *   keeps its id visible in a permanent tooltip.
+ * - Junctions: `CircleMarker`s. The curated centre dots (`centerJunctionIds`,
+ *   Task C.4) get a blue fill and dark ring and stay labelled; every other dot
+ *   is small. When no centre is supplied, the TARGET junction
+ *   (`project.junction_id`, falling back to the network's own `junction_id`) is
+ *   larger, orange, and keeps its id visible — the viewer's original fallback.
  * - Approach labels: the N/E/S/W text the backend attaches to the arms that
  *   touch the target junction, drawn as small `divIcon` markers at the
  *   polyline's half-length point (`edgeMidpoint`), not at the middle vertex.
@@ -51,6 +53,10 @@ const TARGET_COLOR = '#c2410c'
 
 /** Selection highlight for the edge/junction the editor is working on. */
 const SELECTED_COLOR = '#7c3aed'
+
+/** The curated centre (Task C.4): blue fill, dark ring. */
+const CENTRE_COLOR = '#0b5cad'
+const CENTRE_RING_COLOR = '#063a6b'
 
 /** `[lon, lat]` (the API) → `[lat, lon]` (Leaflet). */
 function toLatLng([lon, lat]: LonLat): [number, number] {
@@ -109,6 +115,11 @@ interface NetworkMapProps {
   network: NetworkGeometry
   /** The project's selected junction; the network's own id when unknown. */
   targetJunctionId: string | null
+  /**
+   * The curated centre (Task C.4). When this prop is supplied — even empty —
+   * those dots get the centre ring and the target-junction fallback is off.
+   */
+  centerJunctionIds?: string[] | null
   /** Selected by a map click; lifted to NetworkPage for the editor. */
   selectedEdgeId?: string | null
   selectedJunctionId?: string | null
@@ -119,12 +130,17 @@ interface NetworkMapProps {
 export default function NetworkMap({
   network,
   targetJunctionId,
+  centerJunctionIds = null,
   selectedEdgeId = null,
   selectedJunctionId = null,
   onEdgeClick,
   onJunctionClick,
 }: NetworkMapProps) {
   const targetId = targetJunctionId ?? network.junction_id
+  const centre = useMemo(
+    () => (centerJunctionIds === null ? null : new Set(centerJunctionIds)),
+    [centerJunctionIds],
+  )
 
   // Recomputed only when the edge set changes (an edit re-fetch hands over a
   // new array), so FitBounds refits on a genuinely different network.
@@ -171,10 +187,24 @@ export default function NetworkMap({
       })}
 
       {network.junctions.map((junction) => {
-        const isTarget = junction.id === targetId
-        const isSelected = junction.id === selectedJunctionId
+        const isCentre = centre?.has(junction.id) ?? false
+        // The target fallback only applies when no curation centre is supplied:
+        // once the user picks dots, the picked dots are the intersection.
+        const isTarget = centre === null && junction.id === targetId
+        const isSelected = junction.id === selectedJunctionId && !isCentre
         let pathOptions: L.PathOptions
-        if (isSelected) {
+        let radius = 4
+        if (isCentre) {
+          radius = 11
+          pathOptions = {
+            className: 'network-junction',
+            color: CENTRE_RING_COLOR,
+            weight: 4,
+            fillColor: CENTRE_COLOR,
+            fillOpacity: 1,
+          }
+        } else if (isSelected) {
+          radius = 9
           pathOptions = {
             className: 'network-junction',
             color: '#4c1d95',
@@ -183,6 +213,7 @@ export default function NetworkMap({
             fillOpacity: 1,
           }
         } else if (isTarget) {
+          radius = 9
           pathOptions = {
             className: 'network-junction',
             color: '#7c2d12',
@@ -203,7 +234,7 @@ export default function NetworkMap({
           <CircleMarker
             key={junction.id}
             center={[junction.lat, junction.lon]}
-            radius={isTarget || isSelected ? 9 : 4}
+            radius={radius}
             pathOptions={pathOptions}
             eventHandlers={{
               click: () => {
@@ -212,10 +243,10 @@ export default function NetworkMap({
             }}
           >
             <Tooltip
-              permanent={isTarget || isSelected}
+              permanent={isCentre || isTarget || isSelected}
               direction="right"
               offset={[10, 0]}
-              opacity={isTarget || isSelected ? 1 : 0.9}
+              opacity={isCentre || isTarget || isSelected ? 1 : 0.9}
             >
               <code>{junction.id}</code>
             </Tooltip>

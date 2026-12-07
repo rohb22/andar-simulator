@@ -21,6 +21,8 @@ import type {
   EditsApplied,
   EditsState,
   HealthResponse,
+  IntersectionDoc,
+  IntersectionResponse,
   Job,
   NetworkGeometry,
   OptimizeRequest,
@@ -357,6 +359,29 @@ export function switchJunction(
 /** GET /projects/{id}/network */
 export function getNetwork(projectId: string): Promise<NetworkGeometry> {
   return get<NetworkGeometry>(projectPath(projectId, '/network'))
+}
+
+/** GET /projects/{id}/intersection — the curation, arms and warnings. */
+export function getIntersection(
+  projectId: string,
+): Promise<IntersectionResponse> {
+  return get<IntersectionResponse>(projectPath(projectId, '/intersection'))
+}
+
+/**
+ * POST /projects/{id}/intersection — the FULL document, never a delta.
+ * Saving a different kept entering arm set clears the stored demand and returns
+ * a `note` saying so (render it verbatim).
+ */
+export function saveIntersection(
+  projectId: string,
+  body: IntersectionDoc,
+): Promise<IntersectionResponse> {
+  return sendJson<IntersectionResponse>(
+    'POST',
+    projectPath(projectId, '/intersection'),
+    body,
+  )
 }
 
 /** GET /projects/{id}/network/edits */

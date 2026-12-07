@@ -19,8 +19,9 @@ import { ApiError, getNetwork } from '../api/client'
 import type { NetworkGeometry } from '../api/types'
 import Editor from '../components/Editor'
 import ErrorNote from '../components/ErrorNote'
+import IntersectionSetup from '../components/IntersectionSetup'
 import NetworkMap from '../components/NetworkMap'
-import PhaseEditor from '../components/PhaseEditor'
+import { toggleCenter } from '../lib/intersectionView'
 import { LANE_LEGEND } from '../lib/networkView'
 
 /** What a map click selected; the editor only ever sees one at a time. */
@@ -45,6 +46,10 @@ export default function NetworkPage({
   const [attempt, setAttempt] = useState(0)
   // The edge or junction clicked on the map; one selection at a time.
   const [selection, setSelection] = useState<Selection | null>(null)
+  // The curated centre dots (Task C.4); null until the setup panel loads one.
+  const [centerJunctionIds, setCenterJunctionIds] = useState<string[] | null>(
+    null,
+  )
   // Which project the rendered network belongs to, so a re-fetch keeps the
   // map (and the editor's success note) on screen while the new body loads.
   const shownProject = useRef<string | null>(null)
@@ -58,6 +63,7 @@ export default function NetworkPage({
       shownProject.current = projectId
       setNetwork(null)
       setSelection(null)
+      setCenterJunctionIds(null)
     }
 
     getNetwork(projectId)
@@ -118,8 +124,8 @@ export default function NetworkPage({
               </li>
             ))}
             <li className="legend-item">
-              <span className="legend-dot" aria-hidden="true" />
-              selected intersection
+              <span className="legend-ring" aria-hidden="true" />
+              intersection centre
             </li>
             <li className="legend-item">
               <span className="legend-badge" aria-hidden="true">
@@ -146,9 +152,9 @@ export default function NetworkPage({
                 ))}
               </ul>
               <p className="muted">
-                A diagonal arm is drawn but cannot carry an approach label, so
-                counts for this junction cannot be uploaded. Pick a 4-approach
-                junction or edit the network.
+                A diagonal arm is drawn but has no compass label. Name it in the
+                intersection setup below and use its name (or{' '}
+                <code>edge:&lt;id&gt;</code>) for demand.
               </p>
             </div>
           ) : null}
@@ -156,6 +162,7 @@ export default function NetworkPage({
           <NetworkMap
             network={network}
             targetJunctionId={targetJunctionId}
+            centerJunctionIds={centerJunctionIds}
             selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
             selectedJunctionId={
               selection?.kind === 'junction' ? selection.id : null
@@ -163,17 +170,30 @@ export default function NetworkPage({
             onEdgeClick={(edgeId) =>
               setSelection({ kind: 'edge', id: edgeId })
             }
-            onJunctionClick={(junctionId) =>
+            onJunctionClick={(junctionId) => {
               setSelection({ kind: 'junction', id: junctionId })
-            }
+              setCenterJunctionIds((current) =>
+                toggleCenter(
+                  current ?? (targetJunctionId === null ? [] : [targetJunctionId]),
+                  junctionId,
+                ),
+              )
+            }}
           />
 
           <p className="map-help">
-            Select a road or the center point to make corrections. Hover over a
-            road to see its lane count, speed, and direction.
+            Click junction dots to build the intersection centre; select a road
+            or a dot to make corrections. Hover over a road to see its lane
+            count, speed, and direction.
           </p>
 
-          <PhaseEditor projectId={projectId} network={network} />
+          <IntersectionSetup
+            projectId={projectId}
+            network={network}
+            centerJunctionIds={centerJunctionIds}
+            onCenterChange={setCenterJunctionIds}
+            onSaved={() => setAttempt((value) => value + 1)}
+          />
 
           <details className="advanced-panel" open={selection !== null}>
             <summary>

@@ -183,6 +183,42 @@ export interface EditsRejected {
 
 export type EditsResult = EditsApplied | EditsRejected
 
+// --- Intersection curation (docs/api.md GET/POST /intersection) --------------
+
+export type IntersectionRole = 'entering' | 'exiting' | 'excluded'
+
+/** One curated edge: its human name (or null) and its role. */
+export interface IntersectionEdge {
+  name: string | null
+  role: IntersectionRole
+}
+
+/** The full curation document, stored at `<project>/net/intersection.json`. */
+export interface IntersectionDoc {
+  center_junctions: string[]
+  edges: Record<string, IntersectionEdge>
+  phase_order: string[]
+}
+
+/** One kept arm touching the centre (excluded arms are never listed). */
+export interface IntersectionArm {
+  edge: string
+  name: string | null
+  role: IntersectionRole
+  lanes: number
+  from_label: string | null
+}
+
+/** `GET`/`POST /projects/{id}/intersection` body. */
+export interface IntersectionResponse {
+  intersection: IntersectionDoc
+  arms: IntersectionArm[]
+  /** Plain-language notes, rendered verbatim. */
+  warnings: string[]
+  /** POST only: present when saving changed the kept entering arms. */
+  note?: string | null
+}
+
 // --- Demand ------------------------------------------------------------------
 
 /** One row error from a rejected CSV, 1-based physical line (header = 1). */
