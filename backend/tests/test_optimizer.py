@@ -36,6 +36,7 @@ from app import config
 from app.demand.csv_parse import CountsRow
 from app.demand.expand import Assumption
 from app.optimize.optimizer import optimize_period
+from app.optimize.tls import junction_type, set_junction_type
 from app.sim.build_net import build_from_osm
 
 FIXTURE_OSM = Path(__file__).resolve().parent / "fixtures" / "crossing.osm.xml"
@@ -179,6 +180,11 @@ def test_optimize_period_picks_the_lowest_score_candidate(
     assert result["status"] == "complete"
     assert result["period_id"] == "am_peak"
     assert result["window"] == "07:00-09:00"
+    # The committed fixture is an unsignalized (priority) junction, so the
+    # candidates were simulated on the converted traffic-light variant and every
+    # one of them is an enforcer run — not a "candidate" of an existing signal.
+    assert result["before"]["label"] == "before"
+    assert result["after"]["label"] == "enforcer"
 
     # Every seed was evaluated for the before scenario and for each candidate.
     assert len(runner.calls) > len(config.SEEDS)
@@ -229,6 +235,42 @@ def test_optimize_period_picks_the_lowest_score_candidate(
     # No SUMO ran, so no cache was consulted.
     assert result["cache_hits"] == 0
     assert result["wall_time_s"] >= 0.0
+
+
+def test_signalized_junction_candidates_keep_the_candidate_label(
+    tmp_path: Path,
+) -> None:
+    """A junction that already has a signal is NOT relabelled as an enforcer.
+
+    The counterpart of the assertion above: the label is decided from the
+    original net, so a real traffic light's candidates stay ``"candidate"`` and
+    plan text keeps the controller wording (Task 2.14).
+    """
+    plain_prefix = tmp_path / "plain" / "base"
+    build_from_osm(FIXTURE_OSM, tmp_path / "net", plain_prefix)
+    # The fixture imports as priority, so force the signalized case.
+    tl_net = set_junction_type(
+        plain_prefix, JUNCTION_ID, "traffic_light", tmp_path / "tl"
+    )
+    assert junction_type(tl_net, JUNCTION_ID) == "traffic_light"
+
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+    result = optimize_period(
+        tl_net,
+        plain_prefix,
+        JUNCTION_ID,
+        rows,
+        AM_PERIOD,
+        config,
+        None,
+        runner=runner,
+    )
+
+    assert result["status"] == "complete"
+    assert result["after"]["label"] == "candidate"
+    # Every run used the imported signal net itself: no enforcer variant.
+    assert {call["net_path"] for call in runner.calls} == {tl_net}
 
 
 def test_no_data_period_is_refused_with_the_agents_message(

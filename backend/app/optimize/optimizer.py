@@ -40,9 +40,11 @@ Two implementation notes:
   so it is prepended to every scenario's additional files.
 * For an unsignalized junction the ``traffic_light`` enforcer variant (Task 2.8)
   is rebuilt **once per period**, not once per candidate: the rebuild is a pure
-  function of the plain network, and AGENTS.md §11 caps compute. The per-plan
-  program file is still written before each evaluation, and the run cache is
-  keyed on the net each scenario actually runs.
+  function of the plain network, and AGENTS.md §11 caps compute. Every candidate
+  run of such a junction is labelled ``enforcer`` (decided from the *original*
+  net, not the variant), so plan text uses the enforcer framing (Task 2.14). The
+  per-plan program file is still written before each evaluation, and the run
+  cache is keyed on the net each scenario actually runs.
 * A program loaded from an additional file needs a **new** ``programID`` (SUMO
   docs, Traffic Lights: "This must be a new program name for the traffic light
   id"; the last loaded program is the active one). `tls.write_program_additional`
@@ -61,6 +63,7 @@ from pathlib import Path
 from app.demand.flows import _covered_seconds, build_period_flows
 from app.demand.store import period_for_bin
 from app.optimize.baseline import (
+    ENFORCER_LABEL,
     SIGNALIZED_TYPE,
     before_scenario,
     candidate_scenario,
@@ -200,6 +203,14 @@ def optimize_period(
 
     # 5. Candidates around the Webster plan; the lowest mean score wins.
     candidates = generate_candidates(plan, cfg, cfg.MAX_CANDIDATES)
+    # An unsignalized junction is *simulated* on a converted `traffic_light`
+    # variant, so every candidate run of it is an enforcer variant (AGENTS §9).
+    # The variant's own type says `traffic_light`, so `candidate_scenario` alone
+    # would label these runs `"candidate"`; the original net is what says whether
+    # the junction actually exists as a signal today. Read once, before the
+    # variant is built, and stamped on every candidate below (Task 2.14 reads
+    # this label to pick the enforcer wording).
+    converted = junction_type(net_path, junction_id) != SIGNALIZED_TYPE
     candidate_net = _candidate_net(net_path, plain_prefix, junction_id, workdir)
     candidate_workdir = workdir / "candidates"
 
@@ -208,6 +219,8 @@ def optimize_period(
         scenario = candidate_scenario(
             candidate_net, plain_prefix, junction_id, candidate, candidate_workdir
         )
+        if converted:
+            scenario = replace(scenario, label=ENFORCER_LABEL)
         _add_vtypes(scenario, vtypes_path)
         evaluations.append(
             (
