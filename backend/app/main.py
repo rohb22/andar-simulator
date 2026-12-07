@@ -27,6 +27,7 @@ from app.api import edits as edits_api
 from app.api import jobs as jobs_api
 from app.api import network as network_api
 from app.api import projects as projects_api
+from app.api import results as results_api
 from app.jobs import runner as job_runner
 from app.models.errors import (
     CODE_INTERNAL,
@@ -168,5 +169,6 @@ app.include_router(projects_api.router)
 app.include_router(network_api.router)
 app.include_router(edits_api.router)
 app.include_router(demand_api.router)
-# Jobs (simulate/optimize/polling); Task 3.8 adds the results/plans router.
+# Jobs (simulate/optimize/polling); results/plans read what a finished job stored.
 app.include_router(jobs_api.router)
+app.include_router(results_api.router)
