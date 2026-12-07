@@ -41,6 +41,11 @@ MAX_CYCLE_S = 240
 # compute budget (AGENTS §11: cap optimizer iterations; Task 2.7).
 MAX_CANDIDATES = 40
 
+# Hard cap on parallel SUMO workers (AGENTS §11: cap parallel workers, detect
+# CPU count and never exceed it; Task 3.1). The API reports the effective
+# value as max(1, min(os.cpu_count() - 1, MAX_WORKERS)).
+MAX_WORKERS = 4
+
 # Time-of-day periods the scheme is optimized for: (id, label, start HH:MM,
 # end HH:MM). Counts bins are assigned whole to the period overlapping most of
 # the bin (docs/tasks/phase-2.md Task 2.2).
