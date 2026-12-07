@@ -1,0 +1,222 @@
+"""Task 3.4: `GET /projects/{id}/network` geometry, labels, turns and version.
+
+Each test builds a real project from the committed fixture OSM using the same
+wiring as `test_api_projects.py` — multipart upload, `ANDAR_DATA_DIR` pointed at
+pytest's `tmp_path` — so no Overpass call is made and the real ``data/`` is
+never written.
+
+Ground truth used below: `crossing.osm.xml` is a plain 4-way cross centred on
+lat 14.40930 / lon 121.04750 with ~200 m arms and no ``oneway`` tags, so
+netconvert produces junction ``"1"`` (priority), four approach edges, four exit
+edges, one lane each, all two-way.
+"""
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import network as network_api
+from app.api import projects as projects_api
+from app.main import app
+from app.sim.network import load_net
+
+FIXTURE_OSM = Path(__file__).resolve().parent / "fixtures" / "crossing.osm.xml"
+
+# The fixture's centre intersection, from the committed OSM fixture.
+JUNCTION_LON = 121.04750
+JUNCTION_LAT = 14.40930
+# The fixture arms are ~200 m long, so every point stays in this small box.
+LON_RANGE = (121.04540, 121.04960)
+LAT_RANGE = (14.40740, 14.41120)
+
+client = TestClient(app)
+
+
+@pytest.fixture()
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Scratch data root: the db and all project folders live here, not in data/."""
+    monkeypatch.setenv(projects_api.DATA_DIR_ENV, str(tmp_path))
+    return tmp_path
+
+
+def _create_project(name: str = "Fixture crossing") -> dict:
+    """POST the fixture `.osm.xml` as multipart and return the project row."""
+    with FIXTURE_OSM.open("rb") as handle:
+        response = client.post(
+            "/projects",
+            data={"name": name},
+            files={"osm_file": ("crossing.osm.xml", handle, "application/xml")},
+        )
+    assert response.status_code == 201, response.text
+    return response.json()["project"]
+
+
+def _network(project_id: str) -> dict:
+    """GET the network payload, asserting the 200 contract path."""
+    response = client.get(f"/projects/{project_id}/network")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _in_box(lon: float, lat: float) -> bool:
+    return LON_RANGE[0] <= lon <= LON_RANGE[1] and LAT_RANGE[0] <= lat <= LAT_RANGE[1]
+
+
+# --- Geometry ---------------------------------------------------------------
+
+
+def test_network_geometry_matches_the_contract(data_dir: Path) -> None:
+    project = _create_project()
+    body = _network(project["id"])
+
+    assert body["junction_id"] == "1"
+    # No edits yet, so the network is still the first version (Task 3.5 bumps it).
+    assert body["network_version"] == 1
+
+    # --- junctions: the target plus its four dead ends, in map coordinates.
+    junctions = {junction["id"]: junction for junction in body["junctions"]}
+    assert {"1", "101", "102", "103", "104"} <= set(junctions)
+    assert all(
+        set(junction) == {"id", "type", "lon", "lat"}
+        for junction in junctions.values()
+    )
+    assert junctions["1"]["type"] == "priority"
+    assert junctions["1"]["lon"] == pytest.approx(JUNCTION_LON, abs=1e-4)
+    assert junctions["1"]["lat"] == pytest.approx(JUNCTION_LAT, abs=1e-4)
+    for junction in body["junctions"]:
+        assert _in_box(junction["lon"], junction["lat"]), junction
+
+    # --- edges: eight real roads, everything else derived from the contract.
+    edges = body["edges"]
+    assert len(edges) == 8
+    assert not any(edge["id"].startswith(":") for edge in edges)
+    edge_ids = {edge["id"] for edge in edges}
+    assert all(edge["from_junction"] in junctions for edge in edges)
+    assert all(edge["to_junction"] in junctions for edge in edges)
+
+    # Every fixture edge touches junction "1", so every edge carries a label and
+    # the response has exactly the contract's keys (no extra fields).
+    for edge in edges:
+        assert set(edge) == {
+            "id",
+            "from_junction",
+            "to_junction",
+            "name",
+            "lane_count",
+            "speed_kmh",
+            "one_way",
+            "label",
+            "shape",
+            "lanes",
+        }, edge
+
+        assert edge["label"] in {"N", "E", "S", "W"}
+        assert edge["lane_count"] == 1
+        # The fixture is 50 km/h residential: 13.89 m/s * 3.6.
+        assert edge["speed_kmh"] == pytest.approx(13.89 * 3.6, abs=0.1)
+        # Each arm has a reverse twin, so nothing is one-way in this network.
+        assert edge["one_way"] is False, edge
+
+        assert len(edge["shape"]) >= 2
+        for point in edge["shape"]:
+            assert isinstance(point, list) and len(point) == 2
+            lon, lat = point
+            assert isinstance(lon, float) and isinstance(lat, float)
+            assert _in_box(lon, lat), point
+
+        assert len(edge["lanes"]) == edge["lane_count"]
+        for lane in edge["lanes"]:
+            assert set(lane) == {"index", "speed_kmh", "allows"}
+            assert lane["index"] == 0
+            assert lane["speed_kmh"] == pytest.approx(edge["speed_kmh"])
+            # A lane with no allowed class could not be driven at all.
+            assert lane["allows"], edge["id"]
+            assert set(lane["allows"]) <= set(network_api.REPORTED_VCLASSES)
+            assert "passenger" in lane["allows"]
+
+    # --- labels: four approaches and four exits, one per compass side.
+    approaches = [edge for edge in edges if edge["to_junction"] == "1"]
+    exits = [edge for edge in edges if edge["from_junction"] == "1"]
+    assert len(approaches) == 4 and len(exits) == 4
+    assert {edge["label"] for edge in approaches} == {"N", "E", "S", "W"}
+    assert {edge["label"] for edge in exits} == {"N", "E", "S", "W"}
+
+    # --- turns: one L, one T and one R per approach (Phase-1 `turn_pairs`).
+    turns = body["turns"]
+    assert len(turns) == 12
+    for turn in turns:
+        assert set(turn) == {"from_edge", "to_edge", "turn", "from_label", "to_label"}
+        assert turn["turn"] in {"L", "T", "R"}
+        assert turn["from_edge"] in edge_ids and turn["to_edge"] in edge_ids
+
+    by_movement = {
+        (turn["from_label"], turn["to_label"]): turn["turn"] for turn in turns
+    }
+    # North-approach traffic travels southbound: east is the driver's left.
+    assert by_movement[("N", "E")] == "L"
+    assert by_movement[("N", "S")] == "T"
+    assert by_movement[("N", "W")] == "R"
+    for label in "NESW":
+        assert sorted(
+            turn["turn"] for turn in turns if turn["from_label"] == label
+        ) == ["L", "R", "T"]
+
+
+# --- Label rule -------------------------------------------------------------
+
+
+def test_labels_stay_on_edges_touching_the_selected_junction(data_dir: Path) -> None:
+    # A dead-end junction (one arm in, one out) proves the "touching only" rule:
+    # the six arms on the far side of the crossing must lose their label.
+    project = _create_project()
+    net = load_net(data_dir / "projects" / project["id"] / "net" / "net.net.xml")
+
+    payload = network_api.build_network(net, "101", 1)
+
+    assert payload.junction_id == "101"
+    assert len(payload.edges) == 8
+    labeled = {edge.id for edge in payload.edges if edge.label is not None}
+    touching = {
+        edge.id
+        for edge in payload.edges
+        if edge.from_junction == "101" or edge.to_junction == "101"
+    }
+    # Labels never leak outside the selected junction.
+    assert labeled <= touching
+    # Junction "101" has no movements, so only its approach is labelled: exit
+    # labels are carried by movements (a project target always has some).
+    assert labeled == {"-201"}
+    assert len(touching) == 2
+
+    # The endpoint serialises with `exclude_none`, so those edges lose the key
+    # entirely instead of carrying `"label": null`.
+    serialized = payload.model_dump(exclude_none=True)
+    elsewhere = [edge for edge in serialized["edges"] if edge["id"] not in touching]
+    assert elsewhere
+    assert all("label" not in edge for edge in elsewhere)
+
+
+# --- Errors -----------------------------------------------------------------
+
+
+def test_unknown_project_and_missing_network_are_404_envelopes(data_dir: Path) -> None:
+    missing = client.get("/projects/p_deadbeef/network")
+    assert missing.status_code == 404
+    assert missing.json() == {
+        "error": {
+            "code": "NOT_FOUND",
+            "message": "no project has the id 'p_deadbeef'",
+            "details": [],
+        }
+    }
+
+    # A known project whose net file is gone is a 404 too: the contract lists
+    # no other error for this endpoint, and the message says what is missing.
+    project = _create_project()
+    (data_dir / "projects" / project["id"] / "net" / "net.net.xml").unlink()
+
+    gone = client.get(f"/projects/{project['id']}/network")
+    assert gone.status_code == 404
+    assert gone.json()["error"]["code"] == "NOT_FOUND"
+    assert "no built network" in gone.json()["error"]["message"]
