@@ -20,6 +20,7 @@ import type { NetworkGeometry } from '../api/types'
 import Editor from '../components/Editor'
 import ErrorNote from '../components/ErrorNote'
 import NetworkMap from '../components/NetworkMap'
+import PhaseEditor from '../components/PhaseEditor'
 import { LANE_LEGEND } from '../lib/networkView'
 
 /** What a map click selected; the editor only ever sees one at a time. */
@@ -171,6 +172,8 @@ export default function NetworkPage({
             Select a road or the center point to make corrections. Hover over a
             road to see its lane count, speed, and direction.
           </p>
+
+          <PhaseEditor projectId={projectId} network={network} />
 
           <details className="advanced-panel" open={selection !== null}>
             <summary>

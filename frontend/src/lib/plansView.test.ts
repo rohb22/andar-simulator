@@ -23,8 +23,18 @@ const PLAN: TimingPlan = {
   all_red_s: 1,
   cycle_source: 'webster',
   phases: [
-    { street: 'NS', green_s: 21, left_turns: 'permitted' },
-    { street: 'EW', green_s: 16, left_turns: 'permitted' },
+    {
+      name: 'Northbound',
+      green_s: 21,
+      left_turns: 'permitted',
+      movements: [['201', '-202']],
+    },
+    {
+      name: 'Eastbound',
+      green_s: 16,
+      left_turns: 'permitted',
+      movements: [['202', '-203']],
+    },
   ],
   min_green_s: 7,
   max_cycle_s: 240,

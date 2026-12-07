@@ -298,8 +298,7 @@ function CandidateTable({ period }: { period: PlanOutput }) {
             <tr>
               <th scope="col">#</th>
               <th scope="col">Cycle (s)</th>
-              <th scope="col">NS green (s)</th>
-              <th scope="col">EW green (s)</th>
+              <th scope="col">Phases (green s)</th>
               <th scope="col">Score mean</th>
               <th scope="col">Score std</th>
             </tr>
@@ -309,8 +308,7 @@ function CandidateTable({ period }: { period: PlanOutput }) {
               <tr key={row.rank}>
                 <td>{row.rank}</td>
                 <td>{row.cycleS}</td>
-                <td>{row.nsGreenS}</td>
-                <td>{row.ewGreenS}</td>
+                <td>{row.phaseGreens}</td>
                 <td>{row.scoreMean}</td>
                 <td>{row.scoreStd}</td>
               </tr>

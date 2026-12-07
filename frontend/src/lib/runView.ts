@@ -316,15 +316,24 @@ export interface CandidateEntry {
 export interface CandidateRow {
   rank: number
   cycleS: number
-  nsGreenS: number
-  ewGreenS: number
+  /** Per-phase greens in plan order, e.g. `"Northbound 21 · Eastbound 16"`. */
+  phaseGreens: string
   scoreMean: string
   scoreStd: string
 }
 
-function greenFor(plan: TimingPlan, street: 'NS' | 'EW'): number {
-  const phase = plan.phases.find((entry) => entry.street === street)
-  return phase === undefined ? 0 : phase.green_s
+/**
+ * The candidate's greens, one per single-approach phase, in the plan's order.
+ * A phase with a blank name is labelled by its place ("phase 2") rather than
+ * printing an empty label.
+ */
+function phaseGreensText(plan: TimingPlan): string {
+  return plan.phases
+    .map((phase, index) => {
+      const name = phase.name.trim() === '' ? `phase ${index + 1}` : phase.name
+      return `${name} ${phase.green_s}`
+    })
+    .join(' · ')
 }
 
 /**
@@ -340,8 +349,7 @@ export function candidateRows(
   return entries.map((entry, index) => ({
     rank: index + 1,
     cycleS: entry.plan.cycle_s,
-    nsGreenS: greenFor(entry.plan, 'NS'),
-    ewGreenS: greenFor(entry.plan, 'EW'),
+    phaseGreens: phaseGreensText(entry.plan),
     scoreMean: formatNumber(entry.score_mean),
     scoreStd: formatNumber(entry.score_std),
   }))

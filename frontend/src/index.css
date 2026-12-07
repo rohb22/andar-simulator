@@ -507,6 +507,64 @@ fieldset.field {
   margin: 10px 0;
 }
 
+/* --- Phase plan editor (addendum Task P.5) --------------------------------- */
+
+.phase-editor {
+  margin-top: 18px;
+}
+
+.phase-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+
+.phase-row {
+  padding: 12px 14px;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 8px;
+}
+
+.phase-row-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.phase-order {
+  min-width: 64px;
+  font-size: 14px;
+}
+
+.phase-name-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 5px 8px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 6px;
+}
+
+.phase-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.phase-actions button {
+  padding: 4px 10px;
+}
+
+.phase-movements {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+
 /* Every rejected EditFailure row, in red, verbatim. */
 .edit-failure-list {
   color: #b42318;

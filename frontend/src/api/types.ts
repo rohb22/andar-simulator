@@ -382,10 +382,46 @@ export interface GehReport {
 
 // --- Plans -------------------------------------------------------------------
 
+/**
+ * One green phase of a signalized plan. A phase serves exactly ONE approach:
+ * every movement shares its `from_edge`, so the phase's turns cannot conflict
+ * and the field instruction stays one sentence ("Hold Northbound").
+ */
 export interface Phase {
-  street: 'NS' | 'EW'
+  /** Operator-facing approach name: "Northbound", "X Street", "Arm <edge>". */
+  name: string
   green_s: number
-  left_turns: string
+  left_turns: 'permitted'
+  /** `[[from_edge, to_edge], ...]` — real turns of the one approach served. */
+  movements: [string, string][]
+}
+
+/**
+ * One phase of the editable phase plan (`GET`/`POST /projects/{id}/phases`).
+ * It carries the stable id and no timing: the optimizer splits the cycle.
+ */
+export interface PhasePlanEntry {
+  id: string
+  name: string
+  /** `[[from_edge, to_edge], ...]` — all share this phase's one from-edge. */
+  movements: [string, string][]
+}
+
+/** Body of `POST /projects/{id}/phases`: the FULL list, never a delta. */
+export interface PhasePlanRequest {
+  phases: PhasePlanEntry[]
+}
+
+/** `GET`/`POST /projects/{id}/phases` body (docs/api.md). */
+export interface PhasesResponse {
+  /** One phase per approach, in rotation order. */
+  phases: PhasePlanEntry[]
+  /** `stored` = a human saved this plan; `default` = per-approach default. */
+  source: 'stored' | 'default'
+  /** Real movements no phase lists; they are never green. */
+  unassigned: [string, string][]
+  /** Plain-language notes, rendered verbatim. */
+  warnings: string[]
 }
 
 export interface TimingPlan {

@@ -25,6 +25,8 @@ import type {
   NetworkGeometry,
   OptimizeRequest,
   OptimizeResult,
+  PhasePlanRequest,
+  PhasesResponse,
   PlansResponse,
   ProjectListResponse,
   ProjectResponse,
@@ -429,6 +431,27 @@ export function getResult(
 ): Promise<SimulateResult | OptimizeResult> {
   return get<SimulateResult | OptimizeResult>(
     projectPath(projectId, `/results/${encodeURIComponent(resultId)}`),
+  )
+}
+
+/** GET /projects/{id}/phases — stored plan, or the per-approach default. */
+export function getPhases(projectId: string): Promise<PhasesResponse> {
+  return get<PhasesResponse>(projectPath(projectId, '/phases'))
+}
+
+/**
+ * POST /projects/{id}/phases — the FULL list, not a delta (same semantics as
+ * edits). A rejected list throws `ApiError` (`VALIDATION`) and leaves the
+ * previous plan untouched; render the message and `details` verbatim.
+ */
+export function savePhases(
+  projectId: string,
+  body: PhasePlanRequest,
+): Promise<PhasesResponse> {
+  return sendJson<PhasesResponse>(
+    'POST',
+    projectPath(projectId, '/phases'),
+    body,
   )
 }
 

@@ -1,16 +1,5 @@
 import type { PlanOutput } from '../api/types'
-
-function directionName(street: string): string {
-  if (street === 'NS') return 'North–South'
-  if (street === 'EW') return 'East–West'
-  return street
-}
-
-function crossingDirection(street: string): string {
-  if (street === 'NS') return 'East–West'
-  if (street === 'EW') return 'North–South'
-  return 'all other approaches'
-}
+import { ROTATION_HOLD_TEXT, rotationStepText } from '../lib/phaseView'
 
 function wholeSeconds(value: number): string {
   return String(Math.round(value))
@@ -45,16 +34,13 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
 
       <div className="enforcer-sequence">
         {plan.plan.phases.map((phase, index) => (
-          <div className="rotation-stage" key={`${phase.street}:${index}`}>
+          <div className="rotation-stage" key={`${phase.name}:${index}`}>
             <div className="enforcer-step">
               <span className="step-number">{index + 1}</span>
               <div className="step-action">
                 <span className="action-label move-label">MOVE</span>
-                <strong>Let {directionName(phase.street)} traffic go</strong>
-                <small>
-                  Hold {crossingDirection(phase.street)}
-                  {phase.left_turns === 'permitted' ? ' · Left turns allowed' : ''}
-                </small>
+                <strong>{rotationStepText(phase)}</strong>
+                <small>{ROTATION_HOLD_TEXT}</small>
               </div>
               <strong className="step-timer">{wholeSeconds(phase.green_s)} sec</strong>
             </div>
