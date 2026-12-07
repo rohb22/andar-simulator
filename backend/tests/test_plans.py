@@ -1,0 +1,330 @@
+"""Tests for the human-executable plan text (Task 2.14).
+
+Pure formatting, so every input is a canned `optimize_period` result written
+literally here — no SUMO, no network, no files. The canned numbers are the Task
+2.6 worked example, so the expected text is checkable by hand:
+
+* Webster free cycle: ``g_NS = 29``, ``g_EW = 14``, clearance ``3 + 1 = 4`` s per
+  change; ``29 + 14 + 2 * 4 = 51`` s cycle (two interchanges per cycle).
+* Operator cycle: 180 s fixed, split ``g_NS = 115``, ``g_EW = 57``;
+  ``115 + 57 + 2 * 4 = 180`` s.
+* Improvement arithmetic for the AM result: ``24 - 38 = -14`` s delay,
+  ``4 - 6 = -2`` veh queue, ``900 - 800 = +100`` veh/h throughput.
+* GEH percentage ``85.7`` prints as ``86`` with ``:.0f``.
+
+The plan dataclass comes from Task 2.6 (and is converted with ``asdict`` here)
+because that is what an in-memory optimizer result carries; the signalized case
+uses a plain dict plan to prove both forms are accepted.
+"""
+
+from dataclasses import asdict
+
+from app.demand.expand import Assumption
+from app.optimize.webster import TimingPhase, TimingPlan
+from app.plans.generate import (
+    assumptions_text,
+    enforcer_plan_text,
+    plan_header,
+    plans_payload,
+    signalized_plan_text,
+)
+
+# config.SCORE_WEIGHTS, the objective in force for the fixture runs.
+WEIGHTS = {"w1": 1.0, "w2": 1.0, "w3": 0.05}
+
+# The three footer lines both texts must end with, verbatim.
+SOURCE_LINE = (
+    "Source: microsimulation (SUMO) — simulated estimate, not a field measurement."
+)
+# 85.7% -> "86" with :.0f.
+VALIDATION_LINE = "Validation: matches at approach level (86% of values GEH<5)"
+# 1.0 -> "1", 0.05 -> "0.05" with :g.
+OBJECTIVE_LINE = (
+    "Objective: min w1*avg_delay + w2*avg_queue - w3*throughput, "
+    "weights 1, 1, 0.05"
+)
+
+# docs/api.md `PlanOutput`, field for field.
+PLAN_OUTPUT_KEYS = {
+    "period_id",
+    "period_label",
+    "window",
+    "kind",
+    "plan",
+    "text",
+    "before",
+    "after",
+    "improvement",
+    "validation",
+    "demand_basis",
+    "assumptions",
+    "objective",
+    "weights",
+    "generated_at",
+}
+
+TURN_SPLIT = Assumption(
+    "turn_split",
+    "no turn breakdown in data — assumed split",
+    editable=True,
+    values={"T": 0.7, "R": 0.15, "L": 0.15},
+)
+CLASS_ALL_CAR = Assumption(
+    "class_all_car",
+    "no class breakdown in data — all counted vehicles simulated as 'car'",
+    editable=False,
+)
+
+
+def _run(label: str, delay: float, queue: float, throughput: float) -> dict:
+    """The shape `evaluate_across_seeds` (Task 2.10) reports for one scenario."""
+    return {
+        "label": label,
+        "seeds": [3, 7, 11],
+        "scores": [0.0, 0.0, 0.0],
+        "metrics_mean": {
+            "avg_delay_s": delay,
+            "avg_queue_veh": queue,
+            "max_queue_veh": queue + 1.0,
+            "throughput_vph": throughput,
+        },
+        "score_mean": 0.0,
+        "score_std": 0.0,
+        "weights": dict(WEIGHTS),
+        "cache_hits": 0,
+    }
+
+
+def _webster_plan() -> TimingPlan:
+    """29 + 14 + 2 * (3 + 1) = 51 s; Webster free cycle (Task 2.6)."""
+    return TimingPlan(
+        cycle_s=51,
+        cycle_source="webster",
+        yellow_s=3.0,
+        all_red_s=1.0,
+        phases=[TimingPhase("NS", 29), TimingPhase("EW", 14)],
+        min_green_s=7,
+        max_cycle_s=240,
+    )
+
+
+def _enforcer_result(assumptions: list | None = None) -> dict:
+    """Canned AM result for a junction the optimizer converted to a signal.
+
+    ``after.label == "enforcer"`` is what makes the plan text use the
+    hold-traffic wording (Task 2.13's candidate scenario label).
+    """
+    return {
+        "status": "complete",
+        "period_id": "am_peak",
+        "period_label": "AM Peak",
+        "window": "07:00-09:00",
+        "demand_basis": "observed totals + assumed splits",
+        "assumptions": list(assumptions or []),
+        "weights": dict(WEIGHTS),
+        "seeds": [3, 7, 11],
+        "before": _run("before", 38.0, 6.0, 800.0),
+        "after": _run("enforcer", 24.0, 4.0, 900.0),
+        "plan": _webster_plan(),
+        "cycle_source": "webster",
+        "validation": {
+            "status": "matches",
+            "level": "approach",
+            "pct_under_5": 85.7,
+            "pairs": [],
+        },
+        "cache_hits": 0,
+        "wall_time_s": 1.0,
+    }
+
+
+def _signalized_result() -> dict:
+    """Same numbers, already existing signal: label ``candidate``, dict plan."""
+    result = _enforcer_result()
+    result["after"] = _run("candidate", 24.0, 4.0, 900.0)
+    result["plan"] = asdict(_webster_plan())
+    return result
+
+
+def _operator_result() -> dict:
+    """Operator-set 180 s cycle: 115 + 57 + 2 * 4 = 180 s."""
+    result = _enforcer_result()
+    result["plan"] = TimingPlan(
+        cycle_s=180,
+        cycle_source="operator",
+        yellow_s=3.0,
+        all_red_s=1.0,
+        phases=[TimingPhase("NS", 115), TimingPhase("EW", 57)],
+        min_green_s=7,
+        max_cycle_s=240,
+    )
+    result["cycle_source"] = "operator"
+    return result
+
+
+def test_enforcer_plan_text_matches_the_agents_section_9_format() -> None:
+    text = enforcer_plan_text(_enforcer_result())
+    lines = text.splitlines()
+
+    assert lines[0] == "Intersection: Intersection"
+    assert lines[1] == "Period: 07:00-09:00 (AM Peak)"
+    assert (
+        "  Phase 1: Hold North-South traffic 29 seconds (left turns allowed)"
+        in lines
+    )
+    assert "  Phase 2: Hold East-West traffic 14 seconds" in lines
+    # 3 s yellow + 1 s all-red = 4 s of clearance per change.
+    assert "  Cycle: 51 seconds + 4 seconds clearance per change" in lines
+    # 38 s -> 24 s, rounded to whole seconds.
+    assert "Expected: avg delay 38s -> 24s (simulated)" in lines
+
+    # The disclosure block is mandatory: simulated source, GEH verdict WITH its
+    # level, and the objective the plan was chosen by (AGENTS.md §9, §10).
+    assert lines[-4] == ""
+    assert lines[-3:] == [SOURCE_LINE, VALIDATION_LINE, OBJECTIVE_LINE]
+    assert "simulated estimate" in text
+    # No assumption block for full-format demand.
+    assert "Demand basis" not in text
+
+
+def test_signalized_plan_text_frames_the_same_greens_as_signal_timing() -> None:
+    text = signalized_plan_text(_signalized_result())
+    lines = text.splitlines()
+
+    assert lines[0] == "Intersection: Intersection"
+    assert lines[1] == "Period: 07:00-09:00 (AM Peak)"
+    assert "  Phase 1: Green to North-South 29s (+3s yellow, 1s all-red)" in lines
+    assert "  Phase 2: Green to East-West 14s (+3s yellow, 1s all-red)" in lines
+    assert "  Cycle: 51 seconds + 4 seconds clearance per change" in lines
+    assert "Expected: avg delay 38s -> 24s (simulated)" in lines
+    assert lines[-3:] == [SOURCE_LINE, VALIDATION_LINE, OBJECTIVE_LINE]
+
+
+def test_operator_cycle_is_marked_operator_set_in_both_texts() -> None:
+    result = _operator_result()
+
+    for text in (enforcer_plan_text(result), signalized_plan_text(result)):
+        # The operator chose the cycle; the tool only split it.
+        assert "Cycle: 180 seconds (operator-set — split by demand)" in text
+        assert "Cycle: 180 seconds +" not in text
+        assert "115" in text
+        assert SOURCE_LINE in text
+
+
+def test_assumptions_are_repeated_in_the_plan_text_when_present() -> None:
+    assumptions = [TURN_SPLIT, CLASS_ALL_CAR]
+    block = assumptions_text(assumptions)
+    lines = block.splitlines()
+
+    assert lines[0] == (
+        "Demand basis: observed totals + assumed splits "
+        "(assumed values are editable in the demand page):"
+    )
+    assert lines[1] == "- turn_split: no turn breakdown in data — assumed split"
+    assert lines[2] == (
+        "- class_all_car: no class breakdown in data — all counted vehicles "
+        "simulated as 'car'"
+    )
+    assert len(lines) == 3
+
+    # The plan text carries the same disclosure, generated from the result's
+    # own list (a JSON round trip to plain dicts must read identically).
+    plan_text = enforcer_plan_text(_enforcer_result(assumptions))
+    assert "Demand basis: observed totals + assumed splits" in plan_text
+    assert "- turn_split: no turn breakdown in data — assumed split" in plan_text
+    assert assumptions_text([asdict(assumption) for assumption in assumptions]) == block
+    # ... and the footer still closes the text.
+    assert plan_text.splitlines()[-3:] == [
+        SOURCE_LINE,
+        VALIDATION_LINE,
+        OBJECTIVE_LINE,
+    ]
+
+
+def test_absent_assumptions_produce_no_demand_basis_line() -> None:
+    assert assumptions_text([]) == ""
+
+    for text in (
+        enforcer_plan_text(_enforcer_result()),
+        signalized_plan_text(_signalized_result()),
+    ):
+        assert "Demand basis" not in text
+        assert "assumed" not in text
+
+
+def test_plans_payload_keys_match_the_api_plan_output_schema() -> None:
+    result = _enforcer_result()
+    payload = plans_payload([result], "National Ave x Tupi St")
+
+    assert set(payload) == {"generated_at", "project", "plans"}
+    assert payload["project"] == "National Ave x Tupi St"
+    assert len(payload["plans"]) == 1
+
+    plan = payload["plans"][0]
+    assert set(plan) == PLAN_OUTPUT_KEYS
+    assert plan["kind"] == "enforcer"
+    assert plan["period_id"] == "am_peak"
+    assert plan["period_label"] == "AM Peak"
+    assert plan["window"] == "07:00-09:00"
+    assert plan["text"] == enforcer_plan_text(
+        _enforcer_result(), name="National Ave x Tupi St"
+    )
+    assert plan["text"].startswith("Intersection: National Ave x Tupi St\n")
+
+    # The plan is a plain dict, not the Task 2.6 dataclass (JSON payload).
+    assert plan["plan"]["cycle_s"] == 51
+    assert plan["plan"]["phases"][0] == {
+        "street": "NS",
+        "green_s": 29,
+        "left_turns": "permitted",
+    }
+
+    assert plan["before"]["avg_delay_s"] == 38.0
+    assert plan["after"]["avg_delay_s"] == 24.0
+    # after - before: 24 - 38 = -14, 4 - 6 = -2, 900 - 800 = +100.
+    assert plan["improvement"] == {
+        "delay_delta_s": -14.0,
+        "queue_delta_veh": -2.0,
+        "throughput_delta_vph": 100.0,
+    }
+    assert plan["validation"]["level"] == "approach"
+    assert plan["demand_basis"] == "observed totals + assumed splits"
+    assert plan["assumptions"] == []
+    assert plan["objective"] == "min w1*avg_delay + w2*avg_queue - w3*throughput"
+    assert plan["weights"] == WEIGHTS
+    assert plan["generated_at"] == payload["generated_at"]
+
+
+def test_payload_kind_follows_the_scenario_and_skips_incomplete_periods() -> None:
+    no_data = {
+        "status": "no_data",
+        "period_id": "midday",
+        "period_label": "Midday",
+        "window": "11:00-14:00",
+        "message": "no counts for period midday",
+        "demand_basis": "observed (full)",
+        "assumptions": [],
+    }
+    payload = plans_payload([_signalized_result(), no_data], "Fixture crossing")
+
+    assert [plan["period_id"] for plan in payload["plans"]] == ["am_peak"]
+    plan = payload["plans"][0]
+    assert plan["kind"] == "signalized"
+    assert "Green to North-South" in plan["text"]
+    # An assumed-values result must say so in the payload's own list, not only
+    # in the text.
+    assumed = plans_payload([_enforcer_result([TURN_SPLIT])], "Fixture crossing")
+    assert assumed["plans"][0]["assumptions"] == [
+        {
+            "kind": "turn_split",
+            "detail": "no turn breakdown in data — assumed split",
+            "editable": True,
+            "values": {"T": 0.7, "R": 0.15, "L": 0.15},
+        }
+    ]
+
+
+def test_plan_header_names_the_intersection_and_the_period() -> None:
+    assert plan_header("National Ave x Tupi St", "07:00-09:00", "AM Peak") == (
+        "Intersection: National Ave x Tupi St\nPeriod: 07:00-09:00 (AM Peak)"
+    )
