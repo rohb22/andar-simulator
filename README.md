@@ -63,6 +63,24 @@ Outputs land in `--out` (default `data\tmp\run1`):
 | `metrics.json` | the metrics dict, full precision |
 | `run_report.txt` | readable run report: inputs, junction, permissions, metrics, sanity checks |
 
+### Optimize per period (Phase 2)
+
+```powershell
+.venv\Scripts\python.exe scripts\optimize_headless.py --osm backend\tests\fixtures\crossing.osm.xml --csv backend\tests\fixtures\counts_full.csv --out data\tmp\opt1
+```
+
+For each time-of-day period with data: evaluates the "before" scenario (the
+imported network as-is), computes a Webster two-phase baseline, searches
+bounded cycle/split candidates scored by real SUMO runs across fixed seeds,
+and prints before/after metrics with variance plus GEH validation. Results
+are cached, so an identical re-run takes seconds. Two more committed sample
+CSVs demonstrate the simple input formats: `demand_simple.csv`
+(intersection totals per time bin) and `demand_simple_approach.csv` (totals
+per approach) — for simple data every inferred dimension (turn split,
+vehicle classes, approach split) is labeled and printed, never silent.
+Add `--cycle 180` to honor an operator-set cycle time exactly and only
+split it by demand. Periods with no data are refused, never filled.
+
 Run the tests with:
 
 ```powershell

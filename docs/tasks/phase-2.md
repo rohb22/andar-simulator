@@ -362,14 +362,20 @@
   2. `def junction_type(net_path, junction_id) -> str` —
      `traffic_light | priority | ...` (plain reader).
   3. `def write_program_additional(net_path, junction_id, plan, out_path) ->
-     Path` — build 6 phases over the link indices: NS green (`G` where the
-     link's from-edge is an N/S approach, else `r`), NS yellow (`y`/`r`),
-     all-red (`r`×), EW green, EW yellow, all-red; durations
-     `[g_NS, YELLOW_S, ALL_RED_S, g_EW, YELLOW_S, ALL_RED_S]`. Write
-     `<additional><tlLogic type="static" programID="<the one read from the
-     net>">…</tlLogic></additional>` — using the SAME programID overrides
-     the loaded program (no switching needed). Assert every state string
-     length == number of controlled links.
+     Path` — build 6 phases over the link indices: NS green (`G` for the
+     street's through/right links, `g` for its LEFT-turn links — permissive
+     lefts, assumptions C1; `r` for everything else), NS yellow (`y` for
+     the street's links, `r` otherwise), all-red (`r`×), EW green, EW
+     yellow, all-red; durations `[g_NS, YELLOW_S, ALL_RED_S, g_EW,
+     YELLOW_S, ALL_RED_S]`. Write
+     `<additional><tlLogic type="static" programID="andar_plan">…</tlLogic></additional>`
+     — a FRESH programID (VERIFIED on SUMO 1.26, Task 2.13: an additional
+     reusing the net's own (id, programID) is rejected with "Another logic
+     with id … exists"; the last-loaded program is the active one, so no
+     switching is needed). Classify each link's turn via `turn_pairs`
+     (needs the connection's from AND to edge — extend `read_tls_meta` to
+     carry both). Assert every state string length == number of controlled
+     links.
   4. `def set_junction_type(plain_prefix, junction_id, jtype, workdir) ->
      Path` — copy the plain files into `workdir`, set `type` on the junction
      in `<prefix>.nod.xml`, rebuild with `rebuild_from_plain` into
@@ -383,7 +389,12 @@
   6. Tests: the fixture junction is `priority` (recorded in Phase 1), so:
      (a) build a `traffic_light` variant via `set_junction_type`, then
      `write_program_additional` on it: 6 phases, state length == link
-     count, NS links are `G` in phase 0, durations match the plan;
+     count, programID is the fresh `andar_plan` (never the net's own),
+     NS through/right links are `G` and NS left links are `g` in phase 0,
+     durations match the plan; PLUS a short `sumo` smoke run (60 s) with
+     the additional loaded — SUMO must exit 0 with no "Another logic"
+     error (the original test suite never ran SUMO and missed exactly
+     that);
      (b) `set_junction_type` back to `priority` yields a net whose junction
      has that type; (c) `enforcer_net` returns usable meta for both branch
      types.
