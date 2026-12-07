@@ -496,8 +496,8 @@
        `pct_under_5`, `level`, and every pair with its values.
   4. Tests: `geh(100, 100) == 0`; `abs(geh(100, 80) - 2.108) < 0.01`
      (show the arithmetic); `geh(0, 0) == 0`; level mapping; a
-     `"turn"`-level report (5 pairs, 4 under 5 → matches; 3 of 5 →
-     does_not_match; empty → no_data); an `"approach"`-level report
+     `"turn"`-level report (7 pairs, 6 under 5 → `matches` at 85.7%; 4 of 5
+     → `does_not_match`; empty → no_data); an `"approach"`-level report
      aggregating sim pairs; an `"intersection"`-level single-pair report.
 - **Verify:** `.venv\Scripts\python.exe -m pytest backend\tests\test_geh.py -q`
 - **Expected:** `9+ passed`.
