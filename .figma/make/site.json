@@ -1,0 +1,10 @@
+{
+  "description": "No user-facing application functionality is specified; the request covers initial project setup and deployment verification.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
