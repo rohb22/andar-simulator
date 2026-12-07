@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import config as cfg
+from app.api import demand as demand_api
 from app.api import edits as edits_api
 from app.api import network as network_api
 from app.api import projects as projects_api
@@ -141,8 +142,9 @@ def health() -> HealthResponse:
     )
 
 
-# Routers (network, edits, demand, jobs, results) are added by later phase-3
-# tasks with `app.include_router(<module>.router)` — no path prefix.
+# Routers (jobs, results) are added by later phase-3 tasks with
+# `app.include_router(<module>.router)` — no path prefix.
 app.include_router(projects_api.router)
 app.include_router(network_api.router)
 app.include_router(edits_api.router)
+app.include_router(demand_api.router)
