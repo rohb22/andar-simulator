@@ -132,22 +132,32 @@
 
 ---
 
-### Task P.5 — Frontend: phase editor + display
+### Task P.5 — Frontend: phase editor + display (follow the redesign)
 
-- **Goal:** assign names/order to single-approach phases; plans render them.
+- **Goal:** assign names/order to single-approach phases; plans render them;
+  the merged redesign's field-rotation view carries the new phase model.
 - **Files:** `frontend/src/api/types.ts` (`Phase {name, green_s, left_turns,
   movements}`; PhasesResponse; `getPhases`/`savePhases`), new
   `frontend/src/components/PhaseEditor.tsx`, `frontend/src/pages/
-  NetworkPage.tsx` mount, `frontend/src/lib/phaseView.ts` + tests, css.
+  NetworkPage.tsx` mount, `frontend/src/components/OperationalPlanCard.tsx`
+  (+ `frontend/src/lib/runView.ts` `.street` at ~line 326),
+  `frontend/src/lib/phaseView.ts` + tests, css. **Follow
+  `docs/ui-design.md` for every visual decision.**
 - **Steps:**
   1. Editor: list phases in order (name input per phase = approach label or
      "Arm <edge>"; the approach's real turns listed read-only under it);
      up/down reorder; nothing else editable in v1 (one approach per phase is
      the rule — no movement reassignment); unassigned approaches shown; save
-     posts the full list; errors verbatim.
-  2. Run/Plans: render `plan.phases[].name` where structured phase info is
-     shown (plan text stays backend-authored).
-  3. Tests: reorder helper, name defaulting, save payload shape.
+     posts the full list; errors verbatim; use the existing card/button/
+     warning classes.
+  2. **Rotation view (redesign):** step line becomes
+     `MOVE — Let <phase.name> traffic go` / `Hold all other approaches` /
+     `<green_s> sec`; CLEAR row unchanged; op-card header/verdict/details
+     unchanged. Update `runView.ts`'s `.street` usage the same way.
+  3. Run/Plans: render `plan.phases[].name` where structured phase info is
+     shown (plan text stays backend-authored, byte-exact).
+  4. Tests: reorder helper, name defaulting, save payload shape, rotation
+     step text for a single-approach phase.
 - **Verify:** `npm run build` + `npx vitest run`; orchestrator QA on the real
   junction.
 
