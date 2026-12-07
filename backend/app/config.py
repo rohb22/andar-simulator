@@ -37,6 +37,9 @@ MIN_CYCLE_S = 45
 # 240 (was 120, raised 2026-12-07) so operator-set long cycles fit
 # (e.g. 180 s); see docs/OPEN_QUESTIONS.md #12.
 MAX_CYCLE_S = 240
+# Hard cap on optimizer candidates per period, so one period never exceeds the
+# compute budget (AGENTS §11: cap optimizer iterations; Task 2.7).
+MAX_CANDIDATES = 40
 
 # Time-of-day periods the scheme is optimized for: (id, label, start HH:MM,
 # end HH:MM). Counts bins are assigned whole to the period overlapping most of
