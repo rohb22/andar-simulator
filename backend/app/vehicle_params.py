@@ -100,3 +100,24 @@ VEHICLE_TYPES = {
     # Task 1.9 checks permissions; if banned on any approach, remap to
     # `passenger` and report.
 }
+
+# Passenger car units per class (docs/tasks/phase-2.md Task 2.5): the Webster
+# baseline (Task 2.6) converts mixed vehicle counts to PCU/h with these. AGENTS
+# §6 forbids inventing PCU values silently, hence the GUESS/TODO marker on
+# every value: replace with a cited local or standard source (e.g. DPWH manual
+# / a Philippine study) and record it in docs/assumptions.md before anyone
+# treats Webster output as validated.
+PCU = {
+    "car": 1.0,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+    "suv": 1.0,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+    "jeepney": 1.5,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+    "bus": 2.5,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+    "truck": 2.0,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+    "motorcycle": 0.5,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+    "tricycle": 0.75,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+    "ebike": 0.5,  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
+}
+
+# Ideal saturation flow of one lane, used as the denominator of the Webster
+# flow ratios `y = q * PCU / (lanes * SATURATION_FLOW_VPH_PER_LANE)`.
+SATURATION_FLOW_VPH_PER_LANE = 1800.0  # GUESS — TODO: replace with cited source (e.g. DPWH manual / local study) and record it in docs/assumptions.md
