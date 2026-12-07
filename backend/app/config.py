@@ -49,6 +49,26 @@ PERIODS = [
     ("night", "Night", "22:00", "06:00"),
 ]
 
+# Assumed turn split applied when the counts have no turn breakdown (Task 2.3).
+# GUESS — no turn breakdown in simple counts; user-editable in the
+# demand page (OPEN_QUESTIONS #16)
+ASSUMED_TURN_SPLIT = {"T": 0.70, "R": 0.15, "L": 0.15}
+
+# all counted vehicles simulated as 'car' by default; a PH mix would be an invented default
+ASSUME_PH_MIX_DEFAULT = False
+
+# GUESS sums to 1.00 — TODO: cite a PH source and update docs/assumptions.md (AGENTS §6)
+PH_MIX_GUESS = {
+    "car": 0.40,
+    "suv": 0.05,
+    "jeepney": 0.10,
+    "bus": 0.02,
+    "truck": 0.03,
+    "motorcycle": 0.35,
+    "tricycle": 0.03,
+    "ebike": 0.02,
+}
+
 # Objective weights for avg delay, avg queue and -throughput (AGENTS §9).
 # GUESS — needs human confirmation (docs/OPEN_QUESTIONS.md #1).
 SCORE_WEIGHTS = {"w1": 1.0, "w2": 1.0, "w3": 0.05}
