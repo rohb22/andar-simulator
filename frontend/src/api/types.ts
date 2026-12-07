@@ -308,6 +308,12 @@ export interface NetworkGeometry {
   turns: Turn[]
   junction_id: string
   network_version: number
+  /**
+   * Plain-language notes the viewer shows; a diagonal arm is rendered but left
+   * unlabelled and listed here (docs/api.md). Optional so a stale payload or a
+   * demo fixture without it still type-checks.
+   */
+  warnings?: string[]
 }
 
 // --- Metrics and validation --------------------------------------------------

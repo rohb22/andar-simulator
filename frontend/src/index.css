@@ -202,6 +202,28 @@ button:disabled {
   margin: 8px 0;
 }
 
+/* Amber block for `GET /projects/{id}/network` `warnings` (addendum D.1). */
+.warning-note {
+  border: 1px solid #b7791f;
+  border-radius: 8px;
+  background: rgba(183, 121, 31, 0.08);
+  padding: 10px 14px;
+  margin: 0 0 16px;
+}
+
+.warning-note strong {
+  color: #9a6700;
+}
+
+.warning-note ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.warning-note p {
+  margin: 6px 0 0;
+}
+
 .spinner {
   display: inline-block;
   width: 12px;
@@ -838,6 +860,14 @@ fieldset.field {
   }
 
   .warning {
+    color: #e3b341;
+  }
+
+  .warning-note {
+    border-color: #e3b341;
+  }
+
+  .warning-note strong {
     color: #e3b341;
   }
 

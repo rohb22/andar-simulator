@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import db
 from app.api import network as network_api
 from app.api import projects as projects_api
 from app.main import app
@@ -63,6 +64,28 @@ def _in_box(lon: float, lat: float) -> bool:
     return LON_RANGE[0] <= lon <= LON_RANGE[1] and LAT_RANGE[0] <= lat <= LAT_RANGE[1]
 
 
+def _project_with_net(data_dir: Path, net_path: Path) -> str:
+    """A project-like row + folder whose `net.net.xml` is `net_path`.
+
+    The committed fixture's four arms are clean; the diagonal-arm case needs a
+    rebuilt net instead, so the row and the net file are wired by hand (same
+    layout `POST /projects` writes).
+    """
+    project = db.create_project(
+        data_dir / "app.db", name="Diagonal crossing", source="osm_file"
+    )
+    db.update_project(
+        project["id"],
+        data_dir / "app.db",
+        junction_id="1",
+        status="network_ready",
+    )
+    target = data_dir / "projects" / project["id"] / "net" / "net.net.xml"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(net_path.read_bytes())
+    return project["id"]
+
+
 # --- Geometry ---------------------------------------------------------------
 
 
@@ -73,6 +96,8 @@ def test_network_geometry_matches_the_contract(data_dir: Path) -> None:
     assert body["junction_id"] == "1"
     # No edits yet, so the network is still the first version (Task 3.5 bumps it).
     assert body["network_version"] == 1
+    # A clean four-arm cross has nothing to warn about (addendum D.1).
+    assert body["warnings"] == []
 
     # --- junctions: the target plus its four dead ends, in map coordinates.
     junctions = {junction["id"]: junction for junction in body["junctions"]}
@@ -197,8 +222,55 @@ def test_labels_stay_on_edges_touching_the_selected_junction(data_dir: Path) -> 
     assert all("label" not in edge for edge in elsewhere)
 
 
-# --- Errors -----------------------------------------------------------------
+# --- Diagonal arms (addendum D.1) -------------------------------------------
 
+
+def test_diagonal_arm_renders_unlabelled_with_a_warning(
+    data_dir: Path, diagonal_arm_net: Path
+) -> None:
+    project_id = _project_with_net(data_dir, diagonal_arm_net)
+    body = _network(project_id)
+
+    # The endpoint renders instead of 500-ing, and says why an arm is bare.
+    assert body["junction_id"] == "1"
+    assert body["network_version"] == 1
+    assert body["warnings"]
+    assert any(
+        "bearing" in warning
+        and "not within a cardinal compass window" in warning
+        and "diagonal" in warning
+        for warning in body["warnings"]
+    ), body["warnings"]
+
+    # The three remaining arms keep their compass labels; the diagonal arm (the
+    # fixture's north arm, edge 201, moved to a ~30.6-degree bearing) is drawn
+    # but unlabelled, so `exclude_none` drops its `label` key.
+    approaches = [edge for edge in body["edges"] if edge["to_junction"] == "1"]
+    labelled = {
+        edge["label"] for edge in approaches if edge.get("label") is not None
+    }
+    assert labelled == {"E", "S", "W"}
+
+    diagonal = next(edge for edge in approaches if edge["id"] == "201")
+    assert "label" not in diagonal
+    assert len(diagonal["shape"]) >= 2
+    diagonal_exit = next(edge for edge in body["edges"] if edge["id"] == "-201")
+    assert "label" not in diagonal_exit
+
+    # Movements through the unlabelled arm are omitted, not guessed at.
+    assert body["turns"]
+    assert all(
+        turn["from_edge"] != "201" and turn["to_edge"] != "-201"
+        for turn in body["turns"]
+    )
+    assert all(
+        turn["from_label"] in {"N", "E", "S", "W"}
+        and turn["to_label"] in {"N", "E", "S", "W"}
+        for turn in body["turns"]
+    )
+
+
+# --- Errors -----------------------------------------------------------------
 
 def test_unknown_project_and_missing_network_are_404_envelopes(data_dir: Path) -> None:
     missing = client.get("/projects/p_deadbeef/network")

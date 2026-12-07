@@ -44,6 +44,10 @@ Rejection shapes:
 * Unusable labels after mapping / bad `turn_split` / bad `counts_unit` — `400
   VALIDATION` in the shared envelope, with the plain-language message (the flow
   error already lists the valid approach labels and the mapping hint).
+* A diagonal arm at the target junction — `400 VALIDATION` with the Phase-1
+  bearing message plus "pick a 4-approach junction or edit the network (diagonal
+  arms are never guessed)". The network viewer still renders that arm (unlabeled)
+  and lists the reason in its `warnings` (addendum D.1).
 """
 
 from __future__ import annotations
@@ -84,6 +88,14 @@ SUMMARY_JSON = "summary.json"
 
 MESSAGE_NETWORK_MISSING = "network not built yet — create the project first"
 MESSAGE_NO_DEMAND = "no demand uploaded yet"
+
+# Appended when the selected junction has a diagonal arm: the viewer renders
+# the arm unlabelled, but counts cannot be mapped to an approach label without
+# a human decision (addendum D.1, AGENTS.md §15).
+MESSAGE_DIAGONAL_HINT = (
+    "pick a 4-approach junction or edit the network "
+    "(diagonal arms are never guessed)"
+)
 
 # Form-field default and the accepted `counts_unit` values (from Task 2.3).
 DEFAULT_COUNTS_UNIT = "vehicles"
@@ -358,7 +370,16 @@ def _process_upload(
 
     try:
         net = load_net(_net_path(project_id))
-        labels = [approach.label for approach in junction_approaches(net, junction_id)]
+        try:
+            labels = [
+                approach.label
+                for approach in junction_approaches(net, junction_id)
+            ]
+        except ValueError as exc:
+            # A diagonal arm: the strict Phase-1 label is the guard, not a bug.
+            # The viewer shows the arm unlabelled, but counts cannot be mapped
+            # onto it without a human decision (AGENTS.md §15).
+            return None, _invalid(f"{exc} — {MESSAGE_DIAGONAL_HINT}")
         expanded = expand_counts(
             counts,
             labels,

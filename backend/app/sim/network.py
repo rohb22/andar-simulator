@@ -133,6 +133,21 @@ def approach_label(edge: Edge) -> str:
     return _source_label(_bearing(dx, dy))
 
 
+def approach_label_or_none(edge: Edge) -> str | None:
+    """`approach_label`, but ``None`` for a diagonal (or unreadable) arm.
+
+    The viewer must draw whatever geometry exists, so an arm outside the
+    N/E/S/W windows is listed without a compass label instead of failing the
+    whole response (addendum D.1). The strict `approach_label` stays the demand
+    path's guard: a diagonal arm cannot be mapped to a CSV approach and needs a
+    human decision (AGENTS.md §15).
+    """
+    try:
+        return approach_label(edge)
+    except ValueError:
+        return None
+
+
 def _exit_label(edge: Edge) -> str:
     """Return the compass label of the side an exit edge leads to.
 
@@ -142,6 +157,14 @@ def _exit_label(edge: Edge) -> str:
     """
     dx, dy = _first_segment(edge)
     return _source_label((_bearing(dx, dy) + 180.0) % 360.0)
+
+
+def exit_label_or_none(edge: Edge) -> str | None:
+    """`_exit_label`, but ``None`` when the exit leads to a diagonal arm."""
+    try:
+        return _exit_label(edge)
+    except ValueError:
+        return None
 
 
 def _require_junction(net: sumolib.net.Net, junction_id: str):
@@ -173,6 +196,42 @@ def junction_approaches(net: sumolib.net.Net, junction_id: str) -> list[Approach
         else a
         for a in approaches
     ]
+
+
+def junction_approaches_tolerant(
+    net: sumolib.net.Net, junction_id: str
+) -> tuple[list[Approach], list[str]]:
+    """`junction_approaches` that skips diagonal arms and reports each one.
+
+    Returns the labelled approaches (same order and the same ``[edge_id]``
+    duplicate suffix as the strict version) plus one plain-language warning per
+    skipped arm, deduplicated. This is the viewer/network-endpoint variant; the
+    strict `junction_approaches` stays the guard for demand, metrics and
+    optimization, where a diagonal arm must not be guessed at (addendum D.1).
+    """
+    node = _require_junction(net, junction_id)
+
+    approaches: list[Approach] = []
+    warnings: list[str] = []
+    for edge in node.getIncoming():
+        if edge.getID().startswith(":"):
+            continue
+        try:
+            label = approach_label(edge)
+        except ValueError as exc:
+            warnings.append(str(exc))
+            continue
+        approaches.append(Approach(edge.getID(), edge.getLaneNumber(), label))
+    approaches.sort(key=lambda a: (_LABEL_ORDER.get(a.label, len(_LABEL_ORDER)), a.edge_id))
+
+    duplicates = Counter(a.label for a in approaches)
+    labelled = [
+        replace(a, label=f"{a.label}[{a.edge_id}]")
+        if duplicates[a.label] > 1
+        else a
+        for a in approaches
+    ]
+    return labelled, list(dict.fromkeys(warnings))
 
 
 def classify_turn(net: sumolib.net.Net, from_edge: Edge, to_edge: Edge) -> str:

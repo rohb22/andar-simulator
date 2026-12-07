@@ -73,6 +73,7 @@ export default function NetworkPage({
   }, [projectId, attempt])
 
   const backendUnreachable = error instanceof ApiError && error.code === 'NETWORK'
+  const warnings = network?.warnings ?? []
 
   return (
     <section className="card tab-panel" role="tabpanel" aria-label="Network">
@@ -135,6 +136,22 @@ export default function NetworkPage({
               selected (click an arm or the junction to edit)
             </li>
           </ul>
+
+          {warnings.length > 0 ? (
+            <div className="warning-note" role="status">
+              <strong>Network warning</strong>
+              <ul>
+                {warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+              <p className="muted">
+                A diagonal arm is drawn but cannot carry an approach label, so
+                counts for this junction cannot be uploaded. Pick a 4-approach
+                junction or edit the network.
+              </p>
+            </div>
+          ) : null}
 
           <NetworkMap
             network={network}

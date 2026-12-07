@@ -12,6 +12,10 @@ Three conventions are worth knowing:
   Every other edge carries no label at all — a compass letter only means
   something relative to one junction, and the response is serialised with
   ``response_model_exclude_none`` so the key is absent rather than ``null``.
+* **Warnings.** A diagonal arm (bearing outside the N/E/S/W ±45° windows) is
+  rendered but left unlabelled, and the reason goes into `warnings`; the same
+  geometry would otherwise be a 500. Movements through such an arm are omitted
+  from `turns` rather than guessed at (addendum D.1).
 * **One-way.** A real road edge is two-way when its reverse twin exists, i.e.
   when another real edge runs from its ``to`` node back to its ``from`` node;
   otherwise it is one-way. This is the honest test on the built network: OSM
@@ -38,12 +42,20 @@ from pathlib import Path
 from typing import Callable
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app import db
 from app.api.projects import _db_path, _net_path, _project_dir
-from app.sim.network import junction_approaches, load_net, turn_pairs
+from app.sim.network import (
+    UTurnNotSupported,
+    approach_label_or_none,
+    classify_turn,
+    exit_label_or_none,
+    junction_approaches_tolerant,
+    load_net,
+    turn_pairs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +147,8 @@ class NetworkResponse(BaseModel):
     turns: list[Turn]
     junction_id: str
     network_version: int
+    # Plain-language notes the viewer shows, e.g. a diagonal (unlabelled) arm.
+    warnings: list[str] = Field(default_factory=list)
 
 
 # --- Projection -------------------------------------------------------------
@@ -299,20 +313,93 @@ def _lane_payload(lane) -> Lane:
     )
 
 
-def _edge_labels(net, junction_id: str) -> dict[str, str]:
-    """Compass labels of the edges that touch `junction_id`.
+def _turn_payloads(net, junction_id: str) -> tuple[list[Turn], list[str]]:
+    """The junction's movements, plus warnings for anything that had to be skipped.
 
-    Approaches come from Phase-1 `junction_approaches`; exits are labelled by
-    the movements that reach them (`turn_pairs`). Both are geometry-derived, so
-    no edge name is trusted.
+    `turn_pairs` is the strict Phase-1 listing and raises on the first arm it
+    cannot label (or U-turn it meets), which would turn a render request into a
+    500. When that happens, every connection whose two ends still resolve is
+    listed instead and each skipped U-turn becomes a warning. A clean network
+    always takes the strict path, so its `turns` stay byte-identical.
     """
-    labels = {
-        approach.edge_id: approach.label
-        for approach in junction_approaches(net, junction_id)
-    }
-    for pair in turn_pairs(net, junction_id):
-        labels.setdefault(pair.to_edge_id, pair.to_label)
-    return labels
+    try:
+        pairs = turn_pairs(net, junction_id)
+    except (ValueError, UTurnNotSupported):
+        return _turns_from_connections(net, junction_id)
+
+    return [
+        Turn(
+            from_edge=pair.from_edge_id,
+            to_edge=pair.to_edge_id,
+            turn=pair.turn,
+            from_label=pair.from_label,
+            to_label=pair.to_label,
+        )
+        for pair in pairs
+    ], []
+
+
+def _turns_from_connections(net, junction_id: str) -> tuple[list[Turn], list[str]]:
+    """De-duplicated movements whose approach and exit both carry a label.
+
+    Mirrors `turn_pairs` (same `(from, to)` de-duplication and internal-edge
+    skip), but skips an unlabelled end instead of raising and reports skipped
+    U-turns. Deterministically sorted by (from_label, turn, to_edge).
+    """
+    node = net.getNode(junction_id)
+    turns: list[Turn] = []
+    warnings: list[str] = []
+    seen: set[tuple[str, str]] = set()
+
+    for connection in node.getConnections():
+        from_edge = connection.getFrom()
+        to_edge = connection.getTo()
+        if from_edge.getID().startswith(":") or to_edge.getID().startswith(":"):
+            continue
+        key = (from_edge.getID(), to_edge.getID())
+        if key in seen:
+            continue
+        seen.add(key)
+
+        from_label = approach_label_or_none(from_edge)
+        to_label = exit_label_or_none(to_edge)
+        if from_label is None or to_label is None:
+            continue
+        try:
+            turn = classify_turn(net, from_edge, to_edge)
+        except UTurnNotSupported as exc:
+            warnings.append(str(exc))
+            continue
+        turns.append(
+            Turn(
+                from_edge=key[0],
+                to_edge=key[1],
+                turn=turn,
+                from_label=from_label,
+                to_label=to_label,
+            )
+        )
+
+    turns.sort(key=lambda turn: (turn.from_label, turn.turn, turn.to_edge))
+    return turns, list(dict.fromkeys(warnings))
+
+
+def _labels_and_turns(
+    net, junction_id: str
+) -> tuple[dict[str, str], list[Turn], list[str]]:
+    """Compass labels of the edges that touch `junction_id`, plus its movements.
+
+    Approaches come from the tolerant Phase-1 listing; exits are labelled by
+    the movements that reach them. Both are geometry-derived, so no edge name
+    is trusted. Diagonal arms are listed in `warnings` and stay unlabelled.
+    """
+    approaches, warnings = junction_approaches_tolerant(net, junction_id)
+    turns, turn_warnings = _turn_payloads(net, junction_id)
+
+    labels = {approach.edge_id: approach.label for approach in approaches}
+    for turn in turns:
+        labels.setdefault(turn.to_edge, turn.to_label)
+    return labels, turns, list(dict.fromkeys(warnings + turn_warnings))
 
 
 def _edge_payload(edge, labels: dict[str, str], pairs: set[tuple[str, str]],
@@ -339,7 +426,7 @@ def build_network(net, junction_id: str, network_version: int) -> NetworkRespons
     lonlat = _lonlat_converter(net)
     edges = _real_edges(net)
     pairs = {(edge.getFromNode().getID(), edge.getToNode().getID()) for edge in edges}
-    labels = _edge_labels(net, junction_id)
+    labels, turns, warnings = _labels_and_turns(net, junction_id)
 
     return NetworkResponse(
         junctions=[
@@ -350,18 +437,10 @@ def build_network(net, junction_id: str, network_version: int) -> NetworkRespons
         edges=[
             _edge_payload(edge, labels, pairs, lonlat) for edge in edges
         ],
-        turns=[
-            Turn(
-                from_edge=pair.from_edge_id,
-                to_edge=pair.to_edge_id,
-                turn=pair.turn,
-                from_label=pair.from_label,
-                to_label=pair.to_label,
-            )
-            for pair in turn_pairs(net, junction_id)
-        ],
+        turns=turns,
         junction_id=junction_id,
         network_version=network_version,
+        warnings=warnings,
     )
 
 

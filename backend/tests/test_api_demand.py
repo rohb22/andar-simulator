@@ -263,6 +263,45 @@ def test_unmapped_approach_is_rejected_with_valid_labels_then_mapped(
     assert _status(project["id"]) == "demand_ready"
 
 
+# --- Diagonal arms (addendum D.1) -------------------------------------------
+
+
+def test_diagonal_arm_refuses_the_upload_with_the_plain_hint(
+    data_dir: Path, diagonal_arm_net: Path
+) -> None:
+    """A junction whose arm is diagonal cannot map counts: 400, never a 500."""
+    project = db.create_project(
+        data_dir / "app.db", name="Diagonal crossing", source="osm_file"
+    )
+    db.update_project(
+        project["id"],
+        data_dir / "app.db",
+        junction_id="1",
+        status="network_ready",
+    )
+    net_path = data_dir / "projects" / project["id"] / "net" / "net.net.xml"
+    net_path.parent.mkdir(parents=True)
+    net_path.write_bytes(diagonal_arm_net.read_bytes())
+
+    response = _upload_fixture(project["id"], SIMPLE_INTERSECTION)
+    assert response.status_code == 400, response.text
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION"
+    # The Phase-1 bearing message plus the explicit way forward.
+    assert "bearing" in error["message"]
+    assert "not within a cardinal compass window" in error["message"]
+    assert (
+        "pick a 4-approach junction or edit the network "
+        "(diagonal arms are never guessed)" in error["message"]
+    )
+
+    # Nothing was persisted and the project did not become demand-ready.
+    demand_dir = data_dir / "projects" / project["id"] / "demand"
+    assert not demand_dir.exists()
+    assert _status(project["id"]) == "network_ready"
+    assert client.get(f"/projects/{project['id']}/demand").status_code == 404
+
+
 # --- Read-back --------------------------------------------------------------
 
 
