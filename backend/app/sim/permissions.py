@@ -20,7 +20,7 @@ Any other banned class is a stop-and-ask case, not an auto-fix (AGENTS.md §6,
 §15), so it produces a warning and no remap.
 """
 
-from app.sim.network import junction_approaches, load_net, turn_pairs
+from app.sim.network import junction_approaches_tolerant, junction_movements, load_net
 from app.vehicle_params import VEHICLE_TYPES
 
 # DECISION (Task 1.4, verified by Task 1.9): tricycle and ebike are modelled as
@@ -34,13 +34,21 @@ def _junction_edges(net, junction_id: str) -> tuple[list[str], list[str], list[s
     """Return ``(approach_edges, exit_edges, all_edges)`` for one junction.
 
     Approach edges come from the network inspection module (incoming, internal
-    ``:``-edges excluded); exit edges are the destinations of the real
-    lane-to-lane connections at the junction, de-duplicated. ``all_edges`` is
-    approach edges followed by exits, order preserved and de-duplicated, so an
-    edge used in both directions (rare) is still checked once.
+    ``:``-edges excluded, a diagonal arm included under its edge id); exit edges
+    are the destinations of the real lane-to-lane connections at the junction,
+    de-duplicated. ``all_edges`` is approach edges followed by exits, order
+    preserved and de-duplicated, so an edge used in both directions (rare) is
+    still checked once.
     """
-    approach_edges = [a.edge_id for a in junction_approaches(net, junction_id)]
-    exit_edges = sorted({p.to_edge_id for p in turn_pairs(net, junction_id)})
+    approach_edges = [
+        approach.edge_id
+        for approach in junction_approaches_tolerant(
+            net, junction_id, fallback_to_edge_id=True
+        )[0]
+    ]
+    exit_edges = sorted(
+        {movement.to_edge_id for movement in junction_movements(net, junction_id)}
+    )
     all_edges = list(dict.fromkeys([*approach_edges, *exit_edges]))
     return approach_edges, exit_edges, all_edges
 

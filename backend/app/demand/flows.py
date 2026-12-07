@@ -25,7 +25,11 @@ from xml.etree import ElementTree
 
 from app.demand.csv_parse import CountsRow
 from app.demand.store import period_for_bin
-from app.sim.network import Movement, junction_approaches, turn_pairs
+from app.sim.network import (
+    Movement,
+    junction_approaches_tolerant,
+    junction_movements,
+)
 
 # Unit conversions, not model parameters: these convert the CSV's
 # "vehicles per time bin" into SUMO's "vehicles per hour" and back.
@@ -92,40 +96,39 @@ def build_flows(
     `approach_edges` maps the approach token used in `rows` to its edge id, and
     `movements` restricts the usable exits to the curated movements (kept
     entering -> kept exiting edges). Both default to the whole junction
-    (`junction_approaches` / `turn_pairs`), so existing callers are unchanged.
+    (`junction_approaches_tolerant` / `junction_movements`; a diagonal arm is
+    keyed by its edge id rather than refused), so existing callers are unchanged.
     """
     if approach_edges is None:
+        tolerant, _warnings = junction_approaches_tolerant(
+            net, junction_id, fallback_to_edge_id=True
+        )
         approaches = {
-            approach.label: approach.edge_id
-            for approach in junction_approaches(net, junction_id)
+            (approach.label or approach.edge_id): approach.edge_id
+            for approach in tolerant
         }
     else:
         approaches = dict(approach_edges)
 
     # (approach edge, turn) -> every exit edge the network offers for it.
-    exits: dict[tuple[str, str], set[str]] = {}
     if movements is None:
-        pairs = turn_pairs(net, junction_id)
-        valid_pairs = sorted({f"{pair.from_label}/{pair.turn}" for pair in pairs})
-        for pair in pairs:
-            exits.setdefault((pair.from_edge_id, pair.turn), set()).add(
-                pair.to_edge_id
-            )
-    else:
-        token_by_edge: dict[str, str] = {}
-        for token, edge_id in approaches.items():
-            token_by_edge.setdefault(edge_id, token)
-        valid_pairs = sorted(
-            {
-                f"{token_by_edge.get(movement.from_edge_id, movement.from_edge_id)}"
-                f"/{movement.turn}"
-                for movement in movements
-            }
+        movements = junction_movements(net, junction_id)
+
+    token_by_edge: dict[str, str] = {}
+    for token, edge_id in approaches.items():
+        token_by_edge.setdefault(edge_id, token)
+    valid_pairs = sorted(
+        {
+            f"{token_by_edge.get(movement.from_edge_id, movement.from_edge_id)}"
+            f"/{movement.turn}"
+            for movement in movements
+        }
+    )
+    exits: dict[tuple[str, str], set[str]] = {}
+    for movement in movements:
+        exits.setdefault((movement.from_edge_id, movement.turn), set()).add(
+            movement.to_edge_id
         )
-        for movement in movements:
-            exits.setdefault(
-                (movement.from_edge_id, movement.turn), set()
-            ).add(movement.to_edge_id)
 
     # (approach label, turn, vehicle class) -> summed rate in vehicles per hour.
     rates: dict[tuple[str, str, str], float] = {}
@@ -265,9 +268,10 @@ def build_period_flows(
     # A mislabelled row must fail with the mapping hint, not with the generic
     # "unknown approach" from build_flows (which cannot know about approach_map).
     if approach_edges is None:
-        valid_labels = [
-            approach.label for approach in junction_approaches(net, junction_id)
-        ]
+        tolerant, _warnings = junction_approaches_tolerant(
+            net, junction_id, fallback_to_edge_id=True
+        )
+        valid_labels = [approach.label or approach.edge_id for approach in tolerant]
     else:
         valid_labels = list(approach_edges)
     totals: dict[tuple[str, str, str], int] = {}

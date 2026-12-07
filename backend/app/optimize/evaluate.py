@@ -59,7 +59,11 @@ from pathlib import Path
 
 from app import config
 from app.sim.metrics import parse_vehroute, summarize
-from app.sim.network import load_net, turn_pairs
+from app.sim.network import (
+    junction_approaches_tolerant,
+    junction_movements,
+    load_net,
+)
 from app.sim.run import SimRunner
 
 # Sub-folder of config.TMP_DIR that holds evaluation runs.
@@ -171,18 +175,30 @@ def _movement_counts(
     """Completed vehicles per ``(approach label, turn)`` in the evaluation window.
 
     `parse_vehroute` counts ``(first_edge, last_edge)`` pairs — the two edges of
-    every embedded flow route (Task 1.6). `turn_pairs` supplies the label and
-    turn of each such movement, so the same geometry that built the demand
-    attributes the simulated count (Task 1.5). A pair the junction does not
-    offer is skipped: it cannot be a movement of this intersection. With
-    `kept_edges`, a movement touching an excluded edge is skipped too (Task C.3).
+    every embedded flow route (Task 1.6). `junction_movements` supplies the turn
+    of each such movement, and the approach name comes from
+    `junction_approaches_tolerant` (a diagonal arm is keyed by its edge id, so a
+    curated arm that a human named is still attributed; Task C.2). A pair the
+    junction does not offer is skipped: it cannot be a movement of this
+    intersection. With `kept_edges`, a movement touching an excluded edge is
+    skipped too (Task C.3).
     """
     net = load_net(net_path)
+    approaches, _warnings = junction_approaches_tolerant(
+        net, junction_id, fallback_to_edge_id=True
+    )
+    label_by_edge = {
+        approach.edge_id: (approach.label or approach.edge_id)
+        for approach in approaches
+    }
     by_edges = {
-        (pair.from_edge_id, pair.to_edge_id): (pair.from_label, pair.turn)
-        for pair in turn_pairs(net, junction_id)
+        (movement.from_edge_id, movement.to_edge_id): (
+            label_by_edge.get(movement.from_edge_id, movement.from_edge_id),
+            movement.turn,
+        )
+        for movement in junction_movements(net, junction_id)
         if kept_edges is None
-        or (pair.from_edge_id in kept_edges and pair.to_edge_id in kept_edges)
+        or (movement.from_edge_id in kept_edges and movement.to_edge_id in kept_edges)
     }
     counts: dict[tuple[str, str], int] = {}
     for (first_edge, last_edge), count in parse_vehroute(

@@ -17,18 +17,30 @@ The end-to-end run against real SUMO is the recorded live transcript
 """
 
 import json
+import shutil
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db
+from app import config, db
 from app.api import jobs as jobs_api
 from app.api import projects as projects_api
 from app.jobs import runner as job_runner
 from app.main import app
+from app.optimize.evaluate import _movement_counts
+from app.optimize.optimizer import optimize_period
+from app.sim.build_net import PLAIN_SUFFIXES
+from app.sim.curation import (
+    EdgeCuration,
+    default_intersection,
+    intersection_path,
+    save_intersection,
+)
+from app.sim.metrics import summarize
 from app.sim.network import load_net
 from app.sim.run import SimRunError
 
@@ -486,6 +498,180 @@ def test_job_time_expansion_keeps_the_t_junctions_movements(data_dir: Path) -> N
     ]
     assert not any(row.approach == "N" and row.turn == "T" for row in expanded.rows)
     assert sum(row.count for row in expanded.rows) == 1740
+
+
+# --- A curated diagonal arm at job time (addendum D.1 / curation N9) --------
+
+
+class _CannedRunner:
+    """Injected runner: fixed metrics, no SUMO (the label plumbing is the test)."""
+
+    def __call__(
+        self, net_path, routes_path, additional_paths, out_dir, seed, end_s
+    ) -> dict:
+        return {
+            "avg_delay_s": 12.0,
+            "avg_queue_veh": 1.0,
+            "throughput_vph": 500.0,
+            "max_queue_veh": 2.0,
+            "inserted": 300,
+            "completed": 250,
+            "teleports": 0,
+            "collisions": 0,
+        }
+
+
+def _diagonal_project(data_dir: Path, diagonal_arm_net: Path) -> dict:
+    """A project on the diagonal-arm net, with its plain files for the rebuild."""
+    created = db.create_project(
+        data_dir / "app.db", name="Diagonal crossing", source="osm_file"
+    )
+    project = db.update_project(
+        created["id"], data_dir / "app.db", junction_id="1", status="network_ready"
+    )
+    project_dir = data_dir / "projects" / project["id"]
+    net_path = project_dir / "net" / "net.net.xml"
+    net_path.parent.mkdir(parents=True)
+    net_path.write_bytes(diagonal_arm_net.read_bytes())
+
+    # The enforcer variant is rebuilt from the plain files, exactly as a project
+    # imported from OSM carries them (`build_from_osm` writes `<net>/plain/base`).
+    source_dir = diagonal_arm_net.parent / "diagonal"
+    plain_dir = project_dir / "net" / "plain"
+    plain_dir.mkdir(parents=True, exist_ok=True)
+    for suffix in PLAIN_SUFFIXES:
+        source = source_dir / f"diagonal.{suffix}.xml"
+        if source.is_file():
+            shutil.copy2(source, plain_dir / f"base.{suffix}.xml")
+    return project
+
+
+def test_optimize_job_accepts_a_curated_diagonal_arm(
+    data_dir: Path, diagonal_arm_net: Path
+) -> None:
+    """A named diagonal arm is labelled by its edge id, never refused.
+
+    Reproduces the live failure: on a junction with an arm outside the cardinal
+    windows, the stored curation names the arm, the upload succeeds, and then the
+    optimize path re-expands the demand and sums metrics — the non-curation
+    helpers (`flows`, `metrics`, `permissions`, `turns_by_approach`) used to
+    raise ``ValueError: bearing ... is not within a cardinal compass window``.
+    """
+    project = _diagonal_project(data_dir, diagonal_arm_net)
+    project_dir = data_dir / "projects" / project["id"]
+    net_path = project_dir / "net" / "net.net.xml"
+
+    net = load_net(net_path)
+    document = default_intersection(net, center_junctions="1")
+    save_intersection(
+        intersection_path(project_dir),
+        replace(
+            document,
+            edges={
+                **document.edges,
+                "201": EdgeCuration(name="Junk Road", role="entering"),
+            },
+        ),
+    )
+
+    uploaded = _upload(project["id"], SIMPLE_INTERSECTION.read_text(encoding="utf-8"))
+    assert uploaded.status_code == 200, uploaded.text
+
+    # 1. The job's demand re-expansion labels the diagonal arm by its curated
+    #    name; no compass label is invented for it.
+    counts, _meta, expanded, approach_edges, _movements = jobs_api._expanded_demand(
+        project, load_net(net_path)
+    )
+    assert approach_edges == {
+        "Junk Road": "201",
+        "E": "202",
+        "S": "203",
+        "W": "204",
+    }
+    assert {row.approach for row in expanded.rows} <= set(approach_edges)
+    assert any(row.approach == "Junk Road" for row in expanded.rows)
+
+    # 2. The optimizer runs the whole period on that demand (fake runner: no SUMO;
+    #    the flows build, phase split and metric averaging are all real).
+    result = optimize_period(
+        net_path,
+        project_dir / "net" / "plain" / "base",
+        "1",
+        expanded.rows,
+        jobs_api._period_tuple("am_peak"),
+        config,
+        None,
+        runner=_CannedRunner(),
+        demand_format=counts.format,
+        assumptions=expanded.assumptions,
+    )
+    assert result["status"] == "complete", result
+    assert [phase["name"] for phase in result["phases"]] == [
+        "Eastbound",
+        "Southbound",
+        "Westbound",
+        "Junk Road",
+    ]
+    kept = {
+        edge_id
+        for phase in result["phases"]
+        for movement in phase["movements"]
+        for edge_id in movement
+    }
+    assert kept == {
+        "201",
+        "202",
+        "203",
+        "204",
+        "-201",
+        "-202",
+        "-203",
+        "-204",
+    }
+
+    # 3. The real metric attribution tolerates the same net: the diagonal arm is
+    #    keyed by its edge id (the only name it has) instead of raising.
+    def output(name: str, document: str) -> Path:
+        path = data_dir / name
+        path.write_text(document, encoding="utf-8")
+        return path
+
+    out = {
+        "tripinfo": output(
+            "tripinfo.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><tripinfos>'
+            '<tripinfo id="v1" depart="10.00" timeLoss="20.00"/></tripinfos>',
+        ),
+        "vehroute": output(
+            "vehroute.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><routes>'
+            '<vehicle id="v1" depart="10.00"><route edges="201 -203"/></vehicle>'
+            "</routes>",
+        ),
+        "queue": output(
+            "queue.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><queue-export>'
+            '<data timestep="10.00"><lanes>'
+            '<lane id="201_0" queueing_length="5.00"/>'
+            "</lanes></data></queue-export>",
+        ),
+        "stats": output(
+            "stats.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><statistics>'
+            '<vehicles loaded="1" inserted="1" running="0" waiting="0"/>'
+            '<teleports total="0" jam="0" yield="0" wrongLane="0"/>'
+            '<safety collisions="0" emergencyStops="0" emergencyBraking="0"/>'
+            '<vehicleTripStatistics count="1" waitingTime="2.00" timeLoss="20.00"/>'
+            "</statistics>",
+        ),
+    }
+    kept_edges = {"201", "202", "203", "204", "-201", "-202", "-203", "-204"}
+    metrics = summarize(net_path, "1", out, 0, 600, 600, kept_edges=kept_edges)
+    assert set(metrics["queue_per_approach"]) == {"E", "S", "W", "201"}
+    assert metrics["avg_delay_per_approach"] == {"201": 20.0}
+    assert _movement_counts(out["vehroute"], 0, net_path, "1", kept_edges) == {
+        ("201", "T"): 1
+    }
 
 
 # --- Data-root isolation ----------------------------------------------------

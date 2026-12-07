@@ -36,7 +36,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from app import config
-from app.sim.network import classify_turn, junction_approaches, load_net
+from app.sim.network import classify_turn, junction_approaches_tolerant, load_net
 
 # Unit conversion, not a model parameter (same convention as
 # app/demand/flows.py): vehicles per simulated second -> vehicles per hour.
@@ -258,12 +258,17 @@ def summarize(
         )
 
     net = load_net(net_path)
-    approaches = junction_approaches(net, junction_id)
+    approaches, _warnings = junction_approaches_tolerant(
+        net, junction_id, fallback_to_edge_id=True
+    )
     if kept_edges is not None:
         approaches = [
             approach for approach in approaches if approach.edge_id in kept_edges
         ]
-    label_by_edge = {approach.edge_id: approach.label for approach in approaches}
+    label_by_edge = {
+        approach.edge_id: (approach.label or approach.edge_id)
+        for approach in approaches
+    }
 
     trips = _tripinfo_elements(out_paths["tripinfo"], warmup_s)
     time_loss_by_vehicle = {

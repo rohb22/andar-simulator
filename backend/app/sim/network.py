@@ -151,9 +151,10 @@ def approach_label_or_none(edge: Edge) -> str | None:
 
     The viewer must draw whatever geometry exists, so an arm outside the
     N/E/S/W windows is listed without a compass label instead of failing the
-    whole response (addendum D.1). The strict `approach_label` stays the demand
-    path's guard: a diagonal arm cannot be mapped to a CSV approach and needs a
-    human decision (AGENTS.md §15).
+    whole response (addendum D.1). A diagonal arm still needs a human decision
+    to become addressable demand: the curation names it (or falls back to
+    ``edge:<id>``), and the non-curation internals then key it by its edge id
+    (`junction_approaches_tolerant(..., fallback_to_edge_id=True)`).
     """
     try:
         return approach_label(edge)
@@ -212,15 +213,20 @@ def junction_approaches(net: sumolib.net.Net, junction_id: str) -> list[Approach
 
 
 def junction_approaches_tolerant(
-    net: sumolib.net.Net, junction_id: str
+    net: sumolib.net.Net, junction_id: str, *, fallback_to_edge_id: bool = False
 ) -> tuple[list[Approach], list[str]]:
-    """`junction_approaches` that skips diagonal arms and reports each one.
+    """`junction_approaches` that tolerates diagonal arms and reports each one.
 
-    Returns the labelled approaches (same order and the same ``[edge_id]``
-    duplicate suffix as the strict version) plus one plain-language warning per
-    skipped arm, deduplicated. This is the viewer/network-endpoint variant; the
-    strict `junction_approaches` stays the guard for demand, metrics and
-    optimization, where a diagonal arm must not be guessed at (addendum D.1).
+    Returns the approaches (same order and the same ``[edge_id]`` duplicate
+    suffix as the strict version) plus one plain-language warning per diagonal
+    arm, deduplicated.
+
+    By default a diagonal arm is **skipped**: that is the viewer/network-endpoint
+    variant, which draws the arm from its geometry without inventing a compass
+    label (addendum D.1). With ``fallback_to_edge_id=True`` the arm is listed
+    with its edge id as the label instead, so the non-curation internals (flows,
+    metrics, permissions, turns) can attribute a demand row or a queue to it
+    after a curation named it — they never raise on a diagonal arm.
     """
     node = _require_junction(net, junction_id)
 
@@ -233,7 +239,9 @@ def junction_approaches_tolerant(
             label = approach_label(edge)
         except ValueError as exc:
             warnings.append(str(exc))
-            continue
+            if not fallback_to_edge_id:
+                continue
+            label = edge.getID()
         approaches.append(Approach(edge.getID(), edge.getLaneNumber(), label))
     approaches.sort(key=lambda a: (_LABEL_ORDER.get(a.label, len(_LABEL_ORDER)), a.edge_id))
 
@@ -353,23 +361,27 @@ def junction_movements(
 
 
 def turns_by_approach(net: sumolib.net.Net, junction_id: str) -> dict[str, set[str]]:
-    """The movements that actually exist at `junction_id`, keyed by approach label.
+    """The movements that actually exist at `junction_id`, keyed by approach name.
 
     This is the input the demand expander needs to stop assuming a through turn
     where the network has none (a T-junction's stem, addendum T.1). The key is
-    the label `junction_approaches` returns — including its ``[edge_id]`` suffix
-    for duplicate labels — because that is what demand rows carry. Approaches
-    are matched to their movements through the edge id, never the raw label, so
-    duplicates stay distinct.
-
-    Raises `ValueError` when `junction_approaches` refuses the junction (a
-    diagonal arm): the same human decision blocks both the split and the counts.
+    the label `junction_approaches_tolerant` returns — including its
+    ``[edge_id]`` suffix for duplicate labels — because that is what demand rows
+    carry. A diagonal arm has no compass label, so it is keyed by its edge id
+    (the same fallback the curation's ``edge:<id>`` token resolves to); it is
+    never refused. Approaches are matched to their movements through the edge
+    id, never the raw label, so duplicates stay distinct.
     """
-    approaches = junction_approaches(net, junction_id)
-    label_by_edge = {approach.edge_id: approach.label for approach in approaches}
+    approaches, _warnings = junction_approaches_tolerant(
+        net, junction_id, fallback_to_edge_id=True
+    )
+    label_by_edge = {
+        approach.edge_id: (approach.label or approach.edge_id)
+        for approach in approaches
+    }
     available: dict[str, set[str]] = {}
-    for pair in turn_pairs(net, junction_id):
-        label = label_by_edge.get(pair.from_edge_id)
+    for movement in junction_movements(net, junction_id):
+        label = label_by_edge.get(movement.from_edge_id)
         if label is not None:
-            available.setdefault(label, set()).add(pair.turn)
+            available.setdefault(label, set()).add(movement.turn)
     return available
