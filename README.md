@@ -11,9 +11,10 @@ is what the model predicts for the counts you uploaded, not a measurement of
 the real intersection.
 
 Working on the code? Read [`AGENTS.md`](AGENTS.md) first — it fixes the scope,
-build order and definition of done. Phases 1–2 (headless SUMO core; demand
-validation, optimization and plan generation) are complete — the quick demo
-commands below run both end to end. Phase 3 (FastAPI backend) is next.
+build order and definition of done. Phases 1–3 (headless SUMO core; demand
+validation, optimization and plan generation; FastAPI backend) are complete —
+the quick demo command below runs the core end to end, and the API serves the
+full contract. Phase 4 (React frontend) is next.
 
 ## Prerequisites
 
