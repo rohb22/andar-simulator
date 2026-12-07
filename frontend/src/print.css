@@ -1,0 +1,104 @@
+/**
+ * Print stylesheet for the Plans tab (Task 4.7).
+ *
+ * Imported by `pages/PlansPage.tsx` only, and every rule is inside
+ * `@media print`, so the screen never sees it. The export is the browser's own
+ * print dialog ("Print / Save as PDF") — no PDF library (AGENTS.md §9).
+ *
+ * It hides the app chrome (nav, project tabs, footer banner, buttons, hints),
+ * turns each period card into a clean bordered block that cannot split across
+ * pages, and keeps the plan text monospaced. `white-space: pre-wrap` preserves
+ * the backend's line breaks exactly; only an over-long line wraps visually.
+ */
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  main {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* App chrome: nav, tabs, footer banner, buttons, back links, hints. */
+  .app-nav,
+  .tab-bar,
+  .app-footer,
+  .print-button,
+  .link-button,
+  .plans-hint {
+    display: none !important;
+  }
+
+  .plans-page {
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+
+  /* The simulated-estimate note stays: AGENTS.md §9 labeling survives print. */
+  .plans-page .simulated-banner {
+    border: 1px solid #444;
+    color: #000;
+    background: #fff;
+    font-size: 10pt;
+    margin: 0 0 6mm;
+  }
+
+  .plan-card {
+    border: 1px solid #444;
+    border-radius: 0;
+    padding: 6mm;
+    margin: 0 0 8mm;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .plan-card:last-child {
+    margin-bottom: 0;
+  }
+
+  .plan-card h3,
+  .plan-meta,
+  .plan-details,
+  .plan-text {
+    color: #000 !important;
+    opacity: 1 !important;
+  }
+
+  .plan-meta {
+    font-size: 9pt;
+  }
+
+  .plan-text {
+    margin: 4mm 0;
+    padding: 0;
+    border: 0;
+    background: #fff;
+    font-family: ui-monospace, Consolas, 'Courier New', monospace;
+    font-size: 10.5pt;
+    line-height: 1.35;
+    white-space: pre-wrap;
+    overflow: visible;
+  }
+
+  .plan-details {
+    font-size: 9pt;
+    border-top: 1px solid #999;
+  }
+
+  .badge,
+  .assumed-tag {
+    color: #000;
+    border-color: #444;
+    background: #fff;
+  }
+}

@@ -832,3 +832,49 @@ fieldset.field {
     border-color: rgba(255, 155, 147, 0.35);
   }
 }
+
+/* --- Plans (Task 4.7) ------------------------------------------------------- */
+
+.plan-card h3 {
+  font-size: 18px;
+  margin: 0;
+}
+
+.plan-meta {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+
+/* The backend's plan text, rendered as preformatted text — never reworded. */
+.plan-text {
+  margin: 8px 0 12px;
+  padding: 12px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.06);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.plan-details {
+  font-size: 14px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.assumed-lines {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.plan-deltas {
+  font-size: 13px;
+  margin: 6px 0 0;
+}
+
+.print-button {
+  flex: none;
+}

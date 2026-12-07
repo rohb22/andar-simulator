@@ -6,12 +6,12 @@
  *   /p/:id       ProjectPage — four tab shells (?tab=network|demand|run|plans)
  *   *            not found
  *
- * The tab content is deliberately a labeled placeholder: Tasks 4.3–4.7 fill
- * each one. No page recomputes API results client-side, and every screen carries
- * the "simulated estimates" reminder (AGENTS.md §9/§10).
+ * The tab content is filled by Tasks 4.3–4.7. No page recomputes API results
+ * client-side, and every screen carries the "simulated estimates" reminder
+ * (AGENTS.md §9/§10).
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import {
   BrowserRouter,
   Link,
@@ -28,6 +28,7 @@ import type { JunctionCandidate, Project } from './api/types'
 import ErrorNote from './components/ErrorNote'
 import DemandPage from './pages/DemandPage'
 import NetworkPage from './pages/NetworkPage'
+import PlansPage from './pages/PlansPage'
 import ProjectCreate from './pages/ProjectCreate'
 import ProjectList from './pages/ProjectList'
 import RunPage from './pages/RunPage'
@@ -57,35 +58,6 @@ function formatCreatedAt(createdAt: string): string {
 }
 
 // --- Project page: header, junction candidates, tab shells -------------------
-
-function TabPlaceholder({
-  title,
-  task,
-  children,
-}: {
-  title: string
-  task: string
-  children: ReactNode
-}) {
-  return (
-    <section className="card tab-panel" role="tabpanel" aria-label={title}>
-      <h2>{title}</h2>
-      <p className="muted">Placeholder — arrives in {task}.</p>
-      {children}
-    </section>
-  )
-}
-
-function PlansTab() {
-  return (
-    <TabPlaceholder title="Plans" task="Task 4.7">
-      <p>
-        The recommended signal timing or enforcer plan per period, plus the
-        printable export, will render here.
-      </p>
-    </TabPlaceholder>
-  )
-}
 
 function ProjectPage() {
   const { id } = useParams()
@@ -262,7 +234,7 @@ function ProjectPage() {
       ) : null}
       {activeTab === 'demand' ? <DemandPage projectId={projectId} /> : null}
       {activeTab === 'run' ? <RunPage projectId={projectId} /> : null}
-      {activeTab === 'plans' ? <PlansTab /> : null}
+      {activeTab === 'plans' ? <PlansPage projectId={projectId} /> : null}
     </section>
   )
 }

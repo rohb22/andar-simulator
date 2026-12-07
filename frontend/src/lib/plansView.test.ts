@@ -1,0 +1,171 @@
+import { expect, it } from 'vitest'
+
+import type {
+  Assumption,
+  Improvement,
+  PlanOutput,
+  TimingPlan,
+} from '../api/types'
+import {
+  assumedLines,
+  badgeLabel,
+  cycleChip,
+  improvementRows,
+  planCards,
+} from './plansView'
+
+// Expected strings and order are written out by hand from docs/api.md,
+// AGENTS.md §9 and the Task 4.7 text — not derived from a run of the code.
+
+const PLAN: TimingPlan = {
+  cycle_s: 45,
+  yellow_s: 3,
+  all_red_s: 1,
+  cycle_source: 'webster',
+  phases: [
+    { street: 'NS', green_s: 21, left_turns: 'permitted' },
+    { street: 'EW', green_s: 16, left_turns: 'permitted' },
+  ],
+  min_green_s: 7,
+  max_cycle_s: 240,
+}
+
+/** A minimal `PlanOutput`: only the fields these helpers read are meaningful. */
+function planFor(
+  period_id: string,
+  window: string,
+  overrides: Partial<PlanOutput> = {},
+): PlanOutput {
+  return {
+    period_id,
+    period_label: period_id,
+    window,
+    kind: 'signalized',
+    plan: PLAN,
+    text: `Intersection: Fixture\nPeriod: ${window} (${period_id})`,
+    before: {} as PlanOutput['before'],
+    after: {} as PlanOutput['after'],
+    improvement: {
+      delay_delta_s: 0,
+      queue_delta_veh: 0,
+      throughput_delta_vph: 0,
+    },
+    validation: { status: 'no_data', level: 'turn', pct_under_5: 0, pairs: [] },
+    demand_basis: 'observed (full)',
+    assumptions: [],
+    objective: 'min w1*avg_delay + w2*avg_queue - w3*throughput',
+    weights: { w1: 1, w2: 1, w3: 0.05 },
+    generated_at: '2026-12-07T00:00:00Z',
+    ...overrides,
+  }
+}
+
+// --- planCards ---------------------------------------------------------------
+
+it('orders the cards by time of day: AM peak -> midday -> PM peak -> night', () => {
+  const cards = planCards([
+    planFor('night', '22:00-06:00'),
+    planFor('midday', '11:00-14:00'),
+    planFor('am_peak', '07:00-09:00'),
+    planFor('pm_peak', '17:00-19:00'),
+  ])
+  expect(cards.map((plan) => plan.period_id)).toEqual([
+    'am_peak',
+    'midday',
+    'pm_peak',
+    'night',
+  ])
+})
+
+it('keeps the API order for equal windows and puts an unparseable window last', () => {
+  const cards = planCards([
+    planFor('odd', 'not a window'),
+    planFor('second', '07:00-09:00'),
+    planFor('first', '07:00-09:00'),
+  ])
+  expect(cards.map((plan) => plan.period_id)).toEqual([
+    'second',
+    'first',
+    'odd',
+  ])
+})
+
+it('returns no cards for no plans', () => {
+  expect(planCards([])).toEqual([])
+})
+
+// --- badgeLabel --------------------------------------------------------------
+
+it('labels a signalized plan and an enforcer plan', () => {
+  expect(badgeLabel('signalized')).toBe('signalized')
+  expect(badgeLabel('enforcer')).toBe('enforcer')
+})
+
+// --- cycleChip ---------------------------------------------------------------
+
+it('says exactly operator-set and highlights it when a human fixed the cycle', () => {
+  expect(cycleChip({ cycle_source: 'operator' })).toEqual({
+    className: 'badge warning',
+    text: 'operator-set',
+  })
+})
+
+it('labels a Webster cycle plainly, never as operator-set', () => {
+  const chip = cycleChip({ cycle_source: 'webster' })
+  expect(chip.text).toBe('webster')
+  expect(chip.className).not.toContain('warning')
+  expect(chip.text).not.toContain('operator-set')
+})
+
+// --- assumedLines ------------------------------------------------------------
+
+const ASSUMPTIONS: Assumption[] = [
+  {
+    kind: 'turn_split',
+    detail: 'no turn breakdown in the counts',
+    editable: true,
+    values: { T: 0.7, R: 0.15, L: 0.15 },
+  },
+  {
+    kind: 'class_mix',
+    detail: 'all vehicles counted as cars',
+    editable: false,
+    values: null,
+  },
+]
+
+it('prefixes every assumption line with ASSUMED', () => {
+  expect(assumedLines(ASSUMPTIONS)).toEqual([
+    'ASSUMED — turn_split: no turn breakdown in the counts',
+    'ASSUMED — class_mix: all vehicles counted as cars',
+  ])
+})
+
+it('returns no assumed lines when the demand needed none', () => {
+  expect(assumedLines([])).toEqual([])
+})
+
+// --- improvementRows ---------------------------------------------------------
+
+it('shows the API improvement deltas signed, without recomputing them', () => {
+  const improvement: Improvement = {
+    delay_delta_s: -12.3456,
+    queue_delta_veh: 0.5,
+    throughput_delta_vph: 45,
+  }
+  expect(improvementRows(improvement)).toEqual([
+    { label: 'delay', value: '-12.35 s' },
+    { label: 'queue', value: '+0.5 veh' },
+    { label: 'throughput', value: '+45 vph' },
+  ])
+})
+
+it('prints a zero delta as a plain zero', () => {
+  expect(
+    improvementRows({
+      delay_delta_s: 0,
+      queue_delta_veh: -0,
+      throughput_delta_vph: 0,
+    }).map((row) => row.value),
+  ).toEqual(['0 s', '0 veh', '0 vph'])
+})
