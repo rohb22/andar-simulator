@@ -121,7 +121,11 @@ two-phase baseline; (3) a bounded grid search over cycle length and green split
 with minimum-green / clearance / maximum-cycle constraints; each candidate
 scored across seeds by
 `score = w1*avg_delay + w2*avg_queue − w3*throughput` (weights confirmed by the
-human, stored with every result). Runs are cached by a hash of
+human, stored with every result). **Operator-fixed cycles:** the ANDAR field
+workflow sets a target cycle time (e.g. 180 s, possibly different per
+period); when given, the cycle formula is skipped and the fixed cycle is
+split across the two phases by demand (`cycle_source = "operator"`,
+labeled in results and plan text). Runs are cached by a hash of
 (net, demand, plan, seed). The optimizer compares against "before" and reports
 before/after with variance.
 
@@ -158,6 +162,7 @@ used for network inspection only.
 | File-based SUMO runs, no TraCI, no duarouter | Deterministic + cacheable + simpler; embedded routes make turns exact |
 | Two-phase scheme (NS / EW, permissive lefts) for optimization output | Matches the AGENTS §9 plan example; tractable for Webster; existing protected-left programs are simplified (documented, flagged in OPEN_QUESTIONS) |
 | Two CSV demand formats; simple totals are first-class; missing dimensions filled by labeled, editable assumptions | The realistic ANDAR data is simple counts (no turn/class breakdown); AGENTS §7 allows labeled defaults; the full format stays supported for richer data |
+| Operator-set cycle time is a first-class input; a fixed cycle is split by demand, not re-optimized | Matches the ANDAR field workflow ("they set a cycle, say 180 s, and the lanes split it"); Webster chooses the cycle when none is set |
 | Edits = full ops list re-applied to untouched plain-XML base | AGENTS §8 reproducibility, trivially reviewable |
 | Evaluation window = warm-up 5 min + capped 30 min slice at period-average rates | AGENTS §11 compute cap; keeps free-tier feasible |
 | SQLite (stdlib) for projects/jobs/cache | AGENTS §3 storage choice; zero external DB |
@@ -194,6 +199,9 @@ Done when:
 - [ ] Simple-format counts (time + total, optional approach) expand to full
       rows through the labeled assumption engine; every inferred dimension
       is reported and editable.
+- [ ] An operator-fixed cycle time (e.g. 180 s) is honored exactly; the
+      optimizer splits it across phases by demand and labels it
+      `operator-set`.
 - [ ] Periods (AM/midday/PM/night defaults) assigned; `no_data` periods are
       refused, not invented.
 - [ ] Webster two-phase timing computed and unit-tested against a hand-worked

@@ -28,19 +28,20 @@ task will pick it up.
   change later if needed.
 - If unanswered: default used, [GUESS]-labeled.
 
-**#3 — The 2–3 real test intersections + their counts (format now expected to be SIMPLE).**
-- Update (2026-12-07): the human reports the real counts are "as simple as
-  it gets" — a total vehicle count per time bin (possibly per lane/counter),
-  with no turn and no vehicle-class breakdown. The plan now treats that as
-  the primary input (`simple_intersection` / `simple_approach` schemas) and
-  fills the gaps with labeled, editable assumptions.
-- Still needed when you can: paste the actual CSV header + 2-3 rows, the
-  units (vehicles per bin vs. a rate), whether counts are cars-only or all
-  vehicles recorded as cars, and which 2-3 intersections they belong to.
-- Recommended default meanwhile: schemas as implemented; counts read as
-  vehicles-per-bin; all counted vehicles simulated as `car`.
-- If unanswered: Phase 5 runs on synthetic fixtures and the checklist marks
-  real-intersection validation **pending data** (never faked).
+**#3 — Demo-day data is UNKNOWN until the demo (updated 2026-12-07).**
+- The human confirms the tool will be demoed with data nobody has seen in
+  advance; the best case is per-lane car counts per time bin. Therefore the
+  input layer is built to **load what they bring**: the simple schemas are
+  primary, common header aliases resolve automatically, per-lane rows sum,
+  `counts_unit` can be declared, and every gap (turn split, classes,
+  approaches) is a labeled editable assumption.
+- Pre-confirming their header/units is NOT possible — so the upload page
+  must make fixing a rejected CSV a 30-second task (clear error table +
+  downloadable templates). That is a Phase-4 acceptance criterion.
+- Recommended default: as implemented (vehicles-per-bin, all-cars, even
+  splits) — all labeled `assumed`.
+- Phase 5: real-intersection validation stays **pending data** until the
+  demo; demo projects remain synthetic and clearly labeled.
 
 **#4 — Real "before" signal timings.**
 - Why: "before" currently = the OSM signal program (often wrong/simplified) or
@@ -99,12 +100,20 @@ task will pick it up.
 - Recommended default: Oracle VM primary, Tunnel documented as fallback.
 - If unanswered: docs cover both; deployment waits on account availability.
 
-**#12 — Cycle-length bounds, minimum green, clearance values.**
-- Recommended default: cycle 45–120 s, min green 7 s, yellow 3 s, all-red
-  1 s (clearance 4 s per phase change — note AGENTS §9's example text says
-  "3 seconds clearance"; we output the true computed clearance).
-- Why: PH field practice may differ (longer cycles at big junctions).
-- If unanswered: defaults used, [GUESS]-labeled.
+**#12 — Cycle time: bounds AND the operator-fixed cycle workflow.**
+- Update (2026-12-07): the human describes the field workflow as "they set
+  a cycle time — say 180 s — and the lanes split it accordingly". So the
+  optimizer accepts an operator-set cycle per period (`cycle_s` /
+  `period_cycles`): the Webster cycle formula is skipped, the fixed cycle is
+  split across the two phases by demand, and results/plans label it
+  `operator-set`. A "dynamic" cycle (different per period) is exactly
+  `period_cycles`.
+- Recommended default: free-cycle bounds widened to 45–240 s (must admit
+  180 s; was 45–120), min green 7 s, yellow 3 s, all-red 1 s (true
+  clearance 4 s per phase change; AGENTS §9's example text says "3
+  seconds" — we print the real value).
+- If unanswered: defaults used, [GUESS]-labeled; operator-set cycles are
+  always honored within the bounds.
 
 **#13 — Night period spanning midnight — confirm the split.**
 - Recommended default: single Night period 22:00–06:00 (wraps); bins

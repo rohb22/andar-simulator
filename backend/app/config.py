@@ -34,7 +34,9 @@ MIN_GREEN_S = 7
 # Minimum cycle length, seconds. GUESS — see docs/assumptions.md.
 MIN_CYCLE_S = 45
 # Maximum cycle length, seconds. GUESS — see docs/assumptions.md.
-MAX_CYCLE_S = 120
+# 240 (was 120, raised 2026-12-07) so operator-set long cycles fit
+# (e.g. 180 s); see docs/OPEN_QUESTIONS.md #12.
+MAX_CYCLE_S = 240
 
 # Objective weights for avg delay, avg queue and -throughput (AGENTS §9).
 # GUESS — needs human confirmation (docs/OPEN_QUESTIONS.md #1).

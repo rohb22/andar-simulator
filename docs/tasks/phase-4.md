@@ -89,9 +89,10 @@
     "provide data — the optimizer will not invent it");
   - an **Assumptions applied** panel rendering every `demand.assumptions`
     entry with its `detail` and `values`, each prefixed **"assumed"**; for
-    `editable: true` entries (turn split, PH mix) show inline controls
-    (percent inputs / a toggle) that resubmit the upload with `turn_split` /
-    `assume_ph_mix`;
+    `editable: true` entries (turn split, PH mix, counts-unit) show inline
+    controls (percent inputs / toggles) that resubmit the upload with
+    `turn_split` / `assume_ph_mix` / `counts_unit`; render `demand.notes`
+    (e.g. resolved header aliases) as informational lines;
   - `assumed_zero` rows labeled **"assumed"** (AGENTS §7);
   - the approach-mapping review step (if a 400 lists valid labels, show a
     mapping form that resubmits with `approach_map`).
@@ -108,13 +109,17 @@
 - **Files:** `frontend/src/pages/RunPage.tsx`,
   `frontend/src/components/ResultsView.tsx`.
 - **Steps:** period selector (only `complete` periods selectable; `no_data`
-  shown disabled with reason) → `POST /simulate` then `POST /optimize`;
+  shown disabled with reason) → optional **cycle time input** per period
+  (blank = Webster chooses; e.g. "180" = operator-fixed cycle, sent as
+  `cycle_s`/`period_cycles`) → `POST /simulate` then `POST /optimize`;
   poll `GET /jobs/{id}` every 2 s → progress bar with `step` text; on done
   render: before/after grouped bars (avg delay s, avg queue veh, throughput
   vph) **with seed variance as error bars**, per-approach delay table, GEH
-  badge (`matches` green / `does_not_match` red / `no_data` grey) and pair
-  table, candidate table (top 10), and the persistent banner "simulated
-  estimates — validate in the field" (AGENTS §9/§10).
+  badge **with its level** (`matches` green / `does_not_match` red /
+  `no_data` grey) and pair table, candidate table (top 10), plan cycle
+  line showing `operator-set — split by demand` when `cycle_source` is
+  `"operator"`, and the persistent banner "simulated estimates —
+  validate in the field" (AGENTS §9/§10).
 - **Verify:** run optimize for AM peak on the fixture; screenshot
   `docs/evidence/phase4-results.png`.
 - **Expected:** progress transitions visible; before/after numbers match the

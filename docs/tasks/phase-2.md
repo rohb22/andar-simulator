@@ -26,15 +26,27 @@
   `backend/tests/fixtures/demand_simple.csv`,
   `backend/tests/fixtures/demand_simple_approach.csv`.
 - **Steps:**
-  1. Schema detection by header (exact column sets, order-insensitive):
+  1. Schema detection by header (order-insensitive), with a **header alias
+     map** for demo robustness (demo-day data is UNSEEN — load what they
+     bring): `count|vehicles|volume|cars → count`,
+     `time_start|start|from|begin → time_start`,
+     `time_end|end|to → time_end`, `approach|direction|lane → approach`,
+     `location|detector|camera → location`. If aliases fully resolve the
+     header, proceed and record the mapping in `CountsResult.notes`; if not
+     → `CSV_MISSING_COLUMNS` whose message lists the accepted schemas.
      - `full`: `intersection_id, approach, turn, time_start, time_end,
        vehicle_class, count`
      - `simple_approach`: `time_start, time_end, approach, count` (an extra
-       optional `location` column is allowed — recorded in
-       `CountsResult.notes`, ignored by math)
-     - `simple_intersection`: `time_start, time_end, count`
-     Unrecognized header → `CSV_MISSING_COLUMNS` whose message lists both
-     accepted schemas.
+       optional `location` column is allowed — informational, recorded in
+       `CountsResult.notes`)
+     - `simple_intersection`: `time_start, time_end, count` (approach /
+       location columns, if present, are informational only)
+     **Lane-row semantics (simple formats only):** real counts may arrive
+     per-lane/per-detector — multiple rows for the same `(approach | None,
+     exact window)` are **aggregated (summed)** into one row, never an
+     overlap error; only *partially overlapping* windows (e.g. 07:00-08:00
+     vs 07:30-08:30) raise `CSV_OVERLAP`. The full format keeps its strict
+     overlap errors.
   2. `class CsvError(code, row, message)`; `class CountsRow(intersection_id |
      None, approach, turn, time_start_s, time_end_s, vehicle_class, count)`;
      `class CountsResult(ok, errors, intersection_id, format, rows,
@@ -53,8 +65,9 @@
      multiple distinct `intersection_id` → `CSV_MULTIPLE_INTERSECTIONS`;
      overlapping windows for the same `(intersection_id, approach, turn,
      vehicle_class)` → `CSV_OVERLAP`.
-  5. `simple`-only rules: overlapping windows for the same
-     `(approach | None)` → `CSV_OVERLAP`; empty/blank approach value in
+  5. `simple`-only rules: *partially* overlapping windows for the same
+     `(approach | None)` → `CSV_OVERLAP` (exact-window duplicate rows are
+     summed as lane rows — see step 1); empty/blank approach value in
      `simple_approach` → `CSV_EMPTY_APPROACH`.
   6. Create the two committed fixtures with EXACTLY:
      `demand_simple.csv`:
@@ -85,10 +98,12 @@
      class, `U` turn, two intersection ids, overlap) PLUS simple cases:
      valid `simple_intersection` parses with correct totals; valid
      `simple_approach`; `24:00` end accepted; garbage header →
-     `CSV_MISSING_COLUMNS`; overlap in simple → `CSV_OVERLAP`; blank
-     approach → `CSV_EMPTY_APPROACH`.
+     `CSV_MISSING_COLUMNS`; partially overlapping windows in simple →
+     `CSV_OVERLAP`; blank approach → `CSV_EMPTY_APPROACH`; header aliases
+     (`vehicles`, `start`, `to`) resolve with a `notes` entry; two
+     exact-duplicate lane rows for (N, 07:00-08:00) sum into one row.
 - **Verify:** `.venv\Scripts\python.exe -m pytest backend\tests\test_csv_parse.py -q`
-- **Expected:** `16+ passed`. Every error case yields `ok=False` with its code.
+- **Expected:** `19+ passed`. Every error case yields `ok=False` with its code.
 - **Do NOT touch:** `flows.py` internals beyond what a later task lists.
 
 ---
@@ -151,11 +166,16 @@
      docstring). Pure function.
   3. `class Assumption(kind, detail, editable, values: dict | None)` with
      kinds exactly: `"class_all_car" | "class_mix" | "turn_split" |
-     "approach_split"`.
+     "approach_split" | "counts_unit"`.
   4. `def expand_counts(counts: CountsResult, available_approaches:
      list[str], turn_split: dict | None = None, assume_ph_mix: bool | None
-     = None) -> ExpandedCounts(rows: list[CountsRow], assumptions:
-     list[Assumption], format: str)`:
+     = None, counts_unit: str = "vehicles") -> ExpandedCounts(rows:
+     list[CountsRow], assumptions: list[Assumption], format: str)`:
+     - `counts_unit="vph"`: each row's count is FIRST converted to
+       vehicles-in-bin (`round(count * bin_seconds / 3600)`) → append
+       `Assumption("counts_unit", "counts given as veh/h — converted to
+       vehicles per bin", editable=True, values={"unit": "vph"})`. The
+       default `"vehicles"` needs no extra assumption (D12).
      - `format == "full"` → rows pass through unchanged, `assumptions=[]`.
      - `simple_intersection` → each bin's count is split **evenly** across
        `available_approaches` (largest_remainder, exact sum) → append
@@ -182,9 +202,11 @@
      one 0, deterministically (document which); turn-split override is
      honored and reported; PH mix on/off produce the right `Assumption`
      kinds; `full` passthrough yields empty assumptions; simple rows keep
-     their original time windows.
+     their original time windows; `counts_unit="vph"` converts a 15-min
+     bin of 300 vph to 75 vehicles (show the arithmetic) and emits the
+     `counts_unit` assumption.
 - **Verify:** `.venv\Scripts\python.exe -m pytest backend\tests\test_expand.py -q`
-- **Expected:** `7+ passed`.
+- **Expected:** `8+ passed`.
 - **Do NOT touch:** `flows.py`, `csv_parse.py`.
 
 ---
@@ -254,27 +276,42 @@
   1. `def pcu_rates_by_approach(rows, covered_seconds) -> dict[label, pcu_vph]`
      — rate per approach (all turns, all classes) × PCU summed.
   2. `def webster_two_phase(pcu_by_approach: dict, lanes_by_approach: dict,
-     cfg) -> TimingPlan`:
+     cfg, fixed_cycle_s: int | None = None) -> TimingPlan`:
      - `y_NS = max(pcu_N / lanes_N, pcu_S / lanes_S) / SATURATION_FLOW`;
        same for EW (missing approaches count as 0).
-     - `Y = y_NS + y_ew`; if `Y >= 0.97` → raise `WebsterUnsatError` (caller
-       clamps to `MAX_CYCLE_S` and flags `saturated: true`).
+     - `Y = y_NS + y_ew`; if `Y >= 0.97` (free cycle) or `Y >= 1.0`
+       (fixed cycle) → raise `WebsterUnsatError` (caller clamps to
+       `MAX_CYCLE_S` / reports `saturated: true`).
      - Lost time `L = 2 * (YELLOW_S + ALL_RED_S)` (8.0 s with defaults).
-     - `C = (1.5 * L + 5) / (1 - Y)`, clamped to `[MIN_CYCLE_S, MAX_CYCLE_S]`.
+     - **Operator-fixed cycle (the ANDAR field workflow):** when
+       `fixed_cycle_s` is given (e.g. 180), SKIP the cycle formula —
+       validate `MIN_CYCLE_S <= fixed_cycle_s <= MAX_CYCLE_S`, set
+       `C = fixed_cycle_s`, `cycle_source = "operator"`; otherwise
+       `C = (1.5 * L + 5) / (1 - Y)` clamped to `[MIN_CYCLE_S, MAX_CYCLE_S]`
+       with `cycle_source = "webster"`.
      - `G = C - L`; `g_NS = round(G * y_NS / Y)`, `g_EW = G - g_NS`, then
        clamp both to `>= MIN_GREEN_S` (recompute the other side so the
-       cycle stays consistent).
-     - Return `TimingPlan(cycle_s=g_NS+g_EW+L rounded, yellow_s, all_red_s,
-       phases=[{street:"NS", green_s:g_NS, left_turns:"permitted"},
-       {street:"EW", green_s:g_EW, left_turns:"permitted"}], ...)`.
-  3. Unit test with the worked example (put the arithmetic in comments):
-     sat 1800, 1 lane everywhere, `N=800, S=600, E=400, W=300` pcu/h →
-     `y_NS = 0.4444, y_EW = 0.2222, Y = 0.6667, L = 8` →
-     `C = (12 + 5) / 0.3333 = 51.0`; `G = 43` → `g_NS = 28.7 → 29`,
-     `g_EW = 14`. Assert `|cycle - 51| <= 1`, `|g_NS - 29| <= 1`,
-     `|g_EW - 14| <= 1`.
-     Also test: tiny EW demand clamps EW to `MIN_GREEN_S`; `Y >= 0.97`
-     raises.
+       cycle stays consistent). A fixed cycle too short for two minimum
+       greens + L → raise `WebsterUnsatError` with a plain-language
+       message (e.g. "cycle 60 s is too short for two minimum greens plus
+       clearance").
+     - Return `TimingPlan(cycle_s=g_NS+g_EW+L rounded, cycle_source=...,
+       yellow_s, all_red_s, phases=[{street:"NS", green_s:g_NS,
+       left_turns:"permitted"}, {street:"EW", green_s:g_EW,
+       left_turns:"permitted"}], ...)`.
+  3. Unit tests with worked examples (put the arithmetic in comments):
+     - Free cycle: sat 1800, 1 lane everywhere, `N=800, S=600, E=400,
+       W=300` pcu/h → `y_NS = 0.4444, y_EW = 0.2222, Y = 0.6667, L = 8` →
+       `C = (12 + 5) / 0.3333 = 51.0`; `G = 43` → `g_NS = 28.7 → 29`,
+       `g_EW = 14`. Assert `|cycle - 51| <= 1`, `|g_NS - 29| <= 1`,
+       `|g_EW - 14| <= 1`, `cycle_source == "webster"`.
+     - Operator cycle: same flows, `fixed_cycle_s=180` → `G = 172` →
+       `g_NS = round(172 * 0.4444/0.6667) = 115`, `g_EW = 57`. Assert
+       cycle == 180 exactly, `|g_NS - 115| <= 1`, `|g_EW - 57| <= 1`,
+       `cycle_source == "operator"`.
+     - Also test: tiny EW demand clamps EW to `MIN_GREEN_S`; a fixed cycle
+       that cannot fit two minimum greens raises with the plain-language
+       message; `Y >= 0.97` free-cycle raises.
 - **Verify:** `.venv\Scripts\python.exe -m pytest backend\tests\test_webster.py -q`
 - **Expected:** `3-4 passed`.
 - **Do NOT touch:** candidates/search (next task).
@@ -289,10 +326,13 @@
 - **Steps:**
   1. `def generate_candidates(webster_plan, cfg, max_n: int) ->
      list[TimingPlan]`:
-     - Cycles: `unique(clamp(C_w ± 20 step 10, MIN_CYCLE_S..MAX_CYCLE_S))`.
+     - Cycles: if `webster_plan.cycle_source == "operator"` the cycle is
+       FIXED — the operator set it, so never vary it; only the split is
+       searched. Otherwise: `unique(clamp(C_w ± 20 step 10,
+       MIN_CYCLE_S..MAX_CYCLE_S))`.
      - Splits: factor `s ∈ {0.8, 0.9, 1.0, 1.1, 1.2}` applied to the NS share
        (`g_NS = round(G * s * y_NS / Y)`, EW = rest, both `>= MIN_GREEN_S`).
-     - Deduplicate identical `(cycle, g_NS)`; always include the Webster plan
+     - Deduplicate identical `(cycle, g_NS)`; always include the base plan
        itself; order by `|C - C_w| + |s - 1|`; cut at `max_n`
        (`cfg.MAX_CANDIDATES = 40` — add to config with the AGENTS §11
        comment).
@@ -482,16 +522,19 @@
      22 & 23 (night, ×0.2) — counts as `int(round(base * factor))`.
   2. `def optimize_period(net_path, plain_prefix, junction_id, rows,
      period, cfg, cache, runner=None, demand_format="full",
-     assumptions: list = []) -> dict`:
+     assumptions: list = [], fixed_cycle_s: int | None = None) -> dict`:
      - Rows assigned to the period (2.2 rules); `no_data` → return
        `{"status": "no_data", "message": "no counts for period … — provide
        data (AGENTS §7: do not invent demand)"}`.
      - Build period flows (2.4) once; evaluate `before` (2.9) across
-       `cfg.SEEDS`; Webster plan (2.6; on `WebsterUnsatError` clamp to
-       `MAX_CYCLE_S`, flag `saturated`); candidates (2.7); evaluate each
-       across seeds with the cache; pick the **lowest mean score**.
+       `cfg.SEEDS`; Webster plan (2.6, passing `fixed_cycle_s`; on
+       `WebsterUnsatError` clamp to `MAX_CYCLE_S`, flag `saturated`);
+       candidates (2.7 — the cycle stays fixed when operator-set); evaluate
+       each across seeds with the cache; pick the **lowest mean score**.
      - Assemble: `before`, `after`, `plan`, `candidates_top10`, `weights`,
        `seeds`, `wall_time_s`, `cache_hits`,
+       `cycle_source: plan.cycle_source` (`"operator"` when a cycle was
+       fixed for this period),
        `validation: geh_report(..., level=geh_level(demand_format))`,
        `demand_basis: "observed (full)"` if format=="full" else
        `"observed totals + assumed splits"`, and `assumptions` (the list
@@ -502,29 +545,37 @@
   3. `scripts/optimize_headless.py` — args `--osm` (default fixture),
      `--csv` (default `counts_full.csv`), `--period all|<id>`, `--out`,
      `--seeds` (default all `cfg.SEEDS`), `--ph-mix` (flag: pass
-     `assume_ph_mix=True` to the expansion). Pipeline: parse CSV →
+     `assume_ph_mix=True` to the expansion), `--cycle N` (optional
+     operator-set cycle, e.g. `--cycle 180`: passed to every period's
+     Webster split; the plan line marks it `operator-set`). Pipeline:
+     parse CSV →
      `junction_approaches` for available labels → `expand_counts` (full
      data passes through unchanged) → per requested complete period:
      `optimize_period`. Prints per period: window, demand basis + each
      assumption line, before/after `avg_delay_s / avg_queue_veh /
      throughput_vph` with score ± std, chosen plan line
-     (`NS 29s / EW 14s / cycle 51s`), GEH status **and its level**,
+     (`NS 29s / EW 14s / cycle 51s`, with ` (operator-set)` appended when
+     the cycle was fixed), GEH status **and its level**,
      warnings; writes `results.json` into `--out`.
   4. Unit test with a fake runner: `optimize_period` picks the lowest-score
      candidate, includes `weights` + `assumptions` + `demand_basis` in the
      output, and returns `no_data` for a period with no rows.
-- **Verify (three runs, record all):**
+- **Verify (four runs, record all):**
   ```
   .venv\Scripts\python.exe scripts\optimize_headless.py --osm backend\tests\fixtures\crossing.osm.xml --csv backend\tests\fixtures\counts_full.csv --out data\tmp\opt1
   .venv\Scripts\python.exe scripts\optimize_headless.py --osm backend\tests\fixtures\crossing.osm.xml --csv backend\tests\fixtures\demand_simple_approach.csv --out data\tmp\opt2
+  .venv\Scripts\python.exe scripts\optimize_headless.py --osm backend\tests\fixtures\crossing.osm.xml --csv backend\tests\fixtures\demand_simple_approach.csv --cycle 180 --out data\tmp\opt3
   .venv\Scripts\python.exe -m pytest backend\tests -q
   ```
-- **Expected:** run 1: full-format evidence as before (all 4 periods, real
+- **Expected:** run 1: full-format evidence (all 4 periods, real
   before/after numbers, `demand_basis: observed (full)`, `assumptions: []`).
   Run 2: simple-format path — prints `Demand basis: observed totals +
   assumed splits` plus the turn-split/class assumption lines; only AM and
   PM are complete (the fixture has 07 and 17 bins) and the other periods
-  print the no_data refusal message; GEH level is `approach` for run 2.
+  print the no_data refusal message; GEH level is `approach`.
+  Run 3: operator cycle — every chosen plan has cycle exactly 180 s with
+  `cycle_source: "operator"`, greens split within it, plan line says
+  `operator-set`; **record the AM-peak greens** in the commit message.
   Full suite green.
 - **Do NOT touch:** `api/`, anything Phase-3.
 
@@ -548,9 +599,14 @@
        Cycle: {cycle} seconds + {YELLOW+ALL_RED} seconds clearance per change
      Expected: avg delay {before.avg_delay_s:.0f}s -> {after.avg_delay_s:.0f}s (simulated)
      ```
+     When `plan.cycle_source == "operator"` the cycle line reads
+     `Cycle: {cycle} seconds (operator-set — split by demand) +
+     {YELLOW+ALL_RED} seconds clearance per change` — the operator chose
+     the cycle and the tool only split it, and the reader must see that.
   3. `def signalized_plan_text(period_result) -> str` — same numbers framed
      as signal timing (`Phase 1: Green to North-South {g}s (+{yellow}s
-     yellow, {all_red}s all-red)` …).
+     yellow, {all_red}s all-red)` …), with the same `operator-set`
+     cycle-line marker when `cycle_source == "operator"`.
   4. Both end with:
      `Source: microsimulation (SUMO) — simulated estimate, not a field
      measurement.` and `Validation: {GEH status} at {level} level
@@ -570,9 +626,11 @@
   7. Tests: with a canned `period_result` (written literally in the test):
      enforcer text contains `Hold North-South traffic 29 seconds (left
      turns allowed)`, `Cycle: 51 seconds + 4 seconds clearance per change`,
-     `(simulated)`; signalized text contains `Green to North-South`; both
-     contain `simulated estimate` and the GEH line **with the level**; a
-     result WITH assumptions produces the `Demand basis` + at least one
+     `(simulated)`; signalized text contains `Green to North-South`; a
+     canned result with `cycle_source="operator"` and cycle 180 produces
+     `Cycle: 180 seconds (operator-set — split by demand)`; both contain
+     `simulated estimate` and the GEH line **with the level**; a result
+     WITH assumptions produces the `Demand basis` + at least one
      `- kind: detail` line; a result WITHOUT assumptions produces NO
      demand-basis line; `plans_payload` keys match `PlanOutput`.
 - **Verify:** `.venv\Scripts\python.exe -m pytest backend\tests\test_plans.py -q`
@@ -592,6 +650,9 @@
   assumption too.
 - GEH is computed at the data's own level and shown with that level;
   `no_data` periods are refused, not filled.
+- An operator-set cycle time (e.g. `--cycle 180`) is honored exactly: every
+  candidate keeps that cycle, greens are split by demand, and the plan text
+  says `operator-set`.
 - An unsignalized variant of the fixture yields an enforcer plan in the
   exact AGENTS §9 format (test by flipping the junction type with
   `set_junction_type` in a scratch run and recording the output).

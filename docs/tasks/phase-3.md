@@ -150,10 +150,13 @@
   - `POST /simulate`: body `{period_id, scenario?}`; preconditions → `409
     PRECONDITION` (network + demand ready); job result = metrics + GEH per
     contract; progress across seeds.
-  - `POST /optimize`: body `{periods?, seeds?}` (≤ 5); runs `optimize_period`
-    per requested complete period, skipping `no_data` ones into
-    `skipped_periods`; progress = evaluated candidates / total; result =
-    contract payload; then attaches plan text via Phase-2 `plans_payload`.
+  - `POST /optimize`: body `{periods?, seeds?, cycle_s?, period_cycles?}`
+    (seeds ≤ 5; `cycle_s`/`period_cycles` implement the operator-fixed
+    cycle workflow and are passed through to the optimizer); runs
+    `optimize_period` per requested complete period, skipping `no_data`
+    ones into `skipped_periods`; progress = evaluated candidates / total;
+    result = contract payload; then attaches plan text via Phase-2
+    `plans_payload`.
   - `GET /jobs/{id}`: the Job row, envelope 404 if unknown.
 - **Verify:** pytest with a **stubbed** runner fn (fast; real SUMO runs are
   exercised by the CLI evidence from Phase 2): submit → poll → done; second

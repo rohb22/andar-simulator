@@ -72,7 +72,7 @@
      - `SEEDS = [3, 7, 11]`  # fixed seeds, reproducibility (AGENTS §7)
      - `WARMUP_S = 300`, `EVAL_S = 1800`  # warm-up + capped eval slice (AGENTS §11)
      - `YELLOW_S = 3.0`, `ALL_RED_S = 1.0`, `MIN_GREEN_S = 7`,
-       `MIN_CYCLE_S = 45`, `MAX_CYCLE_S = 120`  # GUESS — see docs/assumptions.md
+       `MIN_CYCLE_S = 45`, `MAX_CYCLE_S = 240`  # GUESS — 240 admits operator-set cycles (e.g. 180 s, OPEN_QUESTIONS #12); was 120 until 2026-12-07 — see docs/assumptions.md
      - `SCORE_WEIGHTS = {"w1": 1.0, "w2": 1.0, "w3": 0.05}`  # GUESS — needs
        human confirmation (AGENTS §9 / docs/OPEN_QUESTIONS.md #1)
      - `EFFECTIVE_VEHICLE_LENGTH_M = 7.0`  # GUESS — queue meters → vehicles
@@ -361,13 +361,16 @@
   1. **Inspect first:** open the files the Task 1.7 test just wrote
      (`tmp_path` is ephemeral, so re-run a sim from a Python shell or a scratch
      script into `data\tmp\inspect`). Record the attribute names you actually
-     see (expected, verify before coding): `tripinfo` has `id, depart, duration,
-     waitingTime, timeLoss`; `vehroute` `<vehicle>` has `id, depart` and a
-     `route/@edges` child; `queue` is `<data><timestep time=..><lane id=..
-     queueing_length=".." queueing_time=".."/>`; `stats.xml` has
-     `<vehicles loaded=.. inserted=.. running=.. waiting=../>` etc. If an
-     attribute differs from this list, adapt the parser to reality and note it
-     in a code comment.
+     see. **Verified on SUMO 1.26.0 (Task 1.7):** `tripinfo` has `id, depart,
+     duration, waitingTime, timeLoss`; `vehroute` `<vehicle>` has `id, depart`
+     and a `route/@edges` child; `queue` is `<queue-export><data
+     timestep=".."><lanes><lane id=".." queueing_length=".."
+     queueing_length_experimental=".." queueing_time=".."/></lanes></data>…`
+     (one `data` element per timestep — the timestep is an ATTRIBUTE, lanes
+     sit in a `lanes` container); `stats.xml` has `<vehicles loaded=..
+     inserted=.. running=.. waiting=../>` etc. If anything differs from this
+     list on the installed SUMO, adapt the parser to reality and note it in a
+     code comment.
   2. Pure functions (ElementTree), each with a tiny unit test using inline
      XML strings:
      - `parse_tripinfo(path, warmup_s)` → `n_completed`, `avg_timeLoss_s`,

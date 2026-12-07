@@ -71,7 +71,7 @@ class PeriodSummary(BaseModel):
     assumed_zero: list[str]                  # labeled "assumed" in UI
 
 class Assumption(BaseModel):                 # every inferred dimension, shown in the UI
-    kind: Literal["class_all_car", "class_mix", "turn_split", "approach_split"]
+    kind: Literal["class_all_car", "class_mix", "turn_split", "approach_split", "counts_unit"]
     detail: str                              # one human sentence
     editable: bool                           # true when the UI lets the user change it
     values: dict | None                      # e.g. {"T": 0.70, "R": 0.15, "L": 0.15}
@@ -84,6 +84,7 @@ class DemandSummary(BaseModel):
     classes_present: list[str]
     periods: list[PeriodSummary]
     assumptions: list[Assumption]            # empty for full-format data
+    notes: list[str]                         # e.g. resolved header aliases
 
 class Metrics(BaseModel):
     avg_delay_s: float;  avg_delay_per_approach: dict[str, float]
@@ -106,6 +107,7 @@ class GehReport(BaseModel):
 
 class TimingPlan(BaseModel):
     cycle_s: int; yellow_s: float; all_red_s: float
+    cycle_source: Literal["webster", "operator"]  # operator = human-set cycle, we split it
     phases: list[Phase]                      # [{street: "NS"|"EW", green_s: int,
                                              #   left_turns: "permitted"}]
     min_green_s: int; max_cycle_s: int
@@ -213,7 +215,9 @@ network is kept; failed ops list is stored for review.
 Multipart: `csv_file` (the counts CSV) + optional `approach_map`
 (`{"NE": "N"}` — remap CSV approach labels to network labels; part of the
 mapping-review step in AGENTS §7) + optional `turn_split` (JSON, e.g.
-`{"T": 0.7, "R": 0.15, "L": 0.15}`) and `assume_ph_mix` (`"true"`).
+`{"T": 0.7, "R": 0.15, "L": 0.15}`), `assume_ph_mix` (`"true"`), and
+`counts_unit` (`"vehicles"` default | `"vph"` — hourly rates converted to
+vehicles per bin, labeled).
 
 Two CSV schemas are accepted (detected by header):
 - `full` (AGENTS §7): `intersection_id,approach,turn,time_start,time_end,vehicle_class,count`
@@ -223,7 +227,9 @@ Two CSV schemas are accepted (detected by header):
 For simple data, missing dimensions are filled by LABELED assumptions (turn
 split, class mix / all-cars, approach split) — reported in
 `demand.assumptions`, never silent (AGENTS §7 "If defaults are used, label
-them"). `time_end` may be `24:00`.
+them"). `time_end` may be `24:00`. Common header aliases (`vehicles`,
+`volume`, `cars`, `start`, …) resolve automatically and are reported in
+`demand.notes`; per-lane rows sharing an approach + exact window are summed.
 
 `200` → `{"demand": DemandSummary}` — includes `format`, `assumptions`, and
 per-period status; `no_data` periods must be filled by the user: optimize
@@ -245,8 +251,15 @@ Preconditions: network + demand ready (`409 PRECONDITION` otherwise).
 ```
 
 ### POST /projects/{id}/optimize
-Body: `{"periods": ["am_peak", "pm_peak"], "seeds": 3}` — both optional.
-Defaults: all periods with status `complete`; `seeds` = config default (max 5).
+Body: `{"periods": ["am_peak", "pm_peak"], "seeds": 3, "cycle_s": 180,
+"period_cycles": {"am_peak": 180, "night": 120}}` — all optional.
+Defaults: all periods with status `complete`; `seeds` = config default
+(max 5); cycle chosen by Webster unless set. `cycle_s` fixes the cycle for
+every period in the request; `period_cycles` overrides per period — the
+ANDAR field workflow (the operator sets the cycle, e.g. 180 s, and the
+optimizer splits it across the two phases by demand; results carry
+`plan.cycle_source = "operator"`). Bounds still apply
+(`MIN_CYCLE_S..MAX_CYCLE_S`).
 
 `202` → Job. `result` on done:
 ```json
