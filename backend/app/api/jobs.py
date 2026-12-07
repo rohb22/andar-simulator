@@ -70,6 +70,7 @@ from app.optimize.evaluate import (
 )
 from app.optimize.optimizer import (
     _validation as period_validation,
+    effective_junction_id,
     normalise_net_for_cache,
     optimize_period,
     result_for_json,
@@ -432,7 +433,6 @@ def _build_simulate_fn(
     beat (docs/api.md: `scenario` defaults to ``"before"``).
     """
     project_id = project["id"]
-    junction_id = project["junction_id"]
     period_id = period_summary["id"]
 
     def run(progress: job_runner.ProgressCallback) -> dict:
@@ -447,6 +447,10 @@ def _build_simulate_fn(
         # of the same network (AGENTS.md §11; same call the CLI makes).
         normalise_net_for_cache(net_path)
         net = load_net(net_path)
+        # The curation centre wins over the legacy project row (see
+        # `effective_junction_id`); every scenario below acts on the junction a
+        # human actually curated.
+        junction_id = effective_junction_id(project, net)
         counts, _meta, expanded, approach_edges, curated_moves = _expanded_demand(
             project, net
         )
@@ -563,7 +567,6 @@ def _build_optimize_fn(
 ) -> Callable[[job_runner.ProgressCallback], JobResult]:
     """The `POST /optimize` job body: one plan per requested complete period."""
     project_id = project["id"]
-    junction_id = project["junction_id"]
     project_name = project["name"]
     plain_prefix = _project_dir(project_id) / "net" / "plain" / "base"
     periods_by_id = {period["id"]: period for period in summary.get("periods", [])}
@@ -579,6 +582,9 @@ def _build_optimize_fn(
         net_path = _net_path(project_id)
         normalise_net_for_cache(net_path)
         net = load_net(net_path)
+        # Phases come from the curation, so TLS validation must target the same
+        # junction (the curation centre), not the project row's legacy guess.
+        junction_id = effective_junction_id(project, net)
         counts, _meta, expanded, _approach_edges, _movements = _expanded_demand(
             project, net
         )

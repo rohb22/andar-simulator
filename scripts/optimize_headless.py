@@ -55,6 +55,7 @@ from app.optimize.cache import RunCache  # noqa: E402
 from app.optimize.geh import GEH_MATCH_LIMIT  # noqa: E402
 from app.optimize.optimizer import (  # noqa: E402
     curation_for_project,
+    effective_junction_id,
     normalise_net_for_cache,
     optimize_period,
     result_for_json,
@@ -214,6 +215,15 @@ def run(args: argparse.Namespace) -> int:
     # that carries `net/intersection.json` (the CLI's --out) is used as stored;
     # with none, the junction's default curation reproduces the old behaviour.
     document, arm_list, tokens = curation_for_project(net, net_path, junction_id)
+    # A stored curation's centre is the human's decision and wins over the
+    # auto-picked junction, so phases and TLS validation target the same node.
+    curated_junction = effective_junction_id(None, net, document=document)
+    if curated_junction and curated_junction != junction_id:
+        _log(
+            f"curation centre {curated_junction!r} overrides "
+            f"junction {junction_id!r}"
+        )
+        junction_id = curated_junction
     _log(
         f"curation: {'stored' if intersection_path(out_dir).is_file() else 'default'} "
         f"— {len(arm_list)} kept entering arm(s)"

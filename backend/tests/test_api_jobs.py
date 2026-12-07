@@ -32,12 +32,13 @@ from app.api import projects as projects_api
 from app.jobs import runner as job_runner
 from app.main import app
 from app.optimize.evaluate import _movement_counts
-from app.optimize.optimizer import optimize_period
+from app.optimize.optimizer import effective_junction_id, optimize_period
 from app.sim.build_net import PLAIN_SUFFIXES
 from app.sim.curation import (
     EdgeCuration,
     default_intersection,
     intersection_path,
+    movements as curated_movements,
     save_intersection,
 )
 from app.sim.metrics import summarize
@@ -672,6 +673,89 @@ def test_optimize_job_accepts_a_curated_diagonal_arm(
     assert _movement_counts(out["vehroute"], 0, net_path, "1", kept_edges) == {
         ("201", "T"): 1
     }
+
+
+# --- Curation centre vs the project's legacy junction_id --------------------
+
+
+def test_optimize_job_uses_the_curation_centre_not_the_project_row(
+    project: dict, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored curation's centre wins over the project row's ``junction_id``.
+
+    Reproduces the live failure: the row held junction ``8430330724`` while the
+    human had curated ``378702888``, so the default phases were derived from the
+    curation but ``validate_phases`` was called with the legacy row and raised
+    ``PhaseValidationError: movement ... does not exist at junction ...``.
+    Here the row is deliberately pointed at another real node (``"101"``, the
+    fixture's north arm end) while the curation is centred on ``"1"``.
+    """
+    db_path = data_dir / "app.db"
+    project_dir = data_dir / "projects" / project["id"]
+    net_path = project_dir / "net" / "net.net.xml"
+    net = load_net(net_path)
+
+    # The human's decision: the intersection is junction "1".
+    document = default_intersection(net, center_junctions="1")
+    save_intersection(intersection_path(project_dir), document)
+
+    # The legacy row still says something else (a real node, so a wrong row is
+    # not caught by an "unknown junction" check — it is caught by precedence).
+    db.update_project(project["id"], db_path, junction_id="101")
+    project = db.get_project(project["id"], db_path)
+    assert project["junction_id"] == "101"
+
+    # 1. Precedence itself, before any job machinery.
+    assert effective_junction_id(project, net) == "1"
+
+    uploaded = _upload(project["id"], SIMPLE_INTERSECTION.read_text(encoding="utf-8"))
+    assert uploaded.status_code == 200, uploaded.text
+    summary = jobs_api._stored_summary(project["id"])
+    assert summary is not None
+
+    seen: list[str] = []
+
+    def fake_optimize_period(
+        net_path, plain_prefix, junction_id, rows, period, conf, cache, **kwargs
+    ):
+        seen.append(junction_id)
+        return optimize_period(
+            net_path,
+            plain_prefix,
+            junction_id,
+            rows,
+            period,
+            conf,
+            cache,
+            runner=_CannedRunner(),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(jobs_api, "optimize_period", fake_optimize_period)
+
+    # 2. The real job body runs the real optimizer (canned runner, no SUMO):
+    #    flows, phase derivation and TLS writing are all exercised.
+    job_fn = jobs_api._build_optimize_fn(
+        project, summary, ["am_peak"], [3], None, {}
+    )
+    outcome = job_fn(lambda _pct, _message: None)
+
+    assert seen == ["1"], "the job must optimize the curated centre"
+    assert outcome.payload["skipped_periods"] == []
+    raw = outcome.raw[0]
+    assert raw["status"] == "complete", raw
+    expected = {
+        (movement.from_edge_id, movement.to_edge_id)
+        for movement in curated_movements(document, net)
+    }
+    used = {
+        tuple(movement)
+        for phase in raw["phases"]
+        for movement in phase["movements"]
+    }
+    # The phases serve the centre's movements (a legacy-row run would have
+    # failed before this point with PhaseValidationError).
+    assert used and used <= expected
 
 
 # --- Data-root isolation ----------------------------------------------------

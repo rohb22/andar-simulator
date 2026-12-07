@@ -98,6 +98,7 @@ from app.sim.curation import (
     arms as curated_arms,
     intersection_path,
     kept_edges,
+    load_intersection,
     load_or_default,
     movements as curated_movements,
 )
@@ -417,6 +418,64 @@ def _add_vtypes(scenario, vtypes_path: Path) -> None:
     is added here rather than pretending the scenario owns it.
     """
     scenario.additional_paths = [Path(vtypes_path)] + list(scenario.additional_paths)
+
+
+def _centre_with_most_entering_arms(document, net) -> str:
+    """The centre junction with the most kept entering arms (first wins ties).
+
+    Explicit, deterministic rule for a curation that lists more than one centre:
+    the junction that receives most of the demand is the one whose TLS program
+    the plan must be written to. A tie keeps the first id in document order,
+    because a human's click order is as good a tie-breaker as any and it never
+    changes between runs.
+    """
+    best_id = document.center_junctions[0]
+    best_count = -1
+    for centre_id in document.center_junctions:
+        count = 0
+        for edge_id, entry in document.edges.items():
+            if entry.role != "entering" or not net.hasEdge(edge_id):
+                continue
+            edge = net.getEdge(edge_id)
+            from_id = edge.getFromNode().getID()
+            to_id = edge.getToNode().getID()
+            if from_id == to_id == centre_id:
+                continue  # both endpoints at the centre: a joint, never an arm
+            if from_id == centre_id or to_id == centre_id:
+                count += 1
+        if count > best_count:
+            best_id, best_count = centre_id, count
+    return best_id
+
+
+def effective_junction_id(project, net, document=None) -> str:
+    """The junction the project is *actually* curated around (curation wins).
+
+    A project row's ``junction_id`` is the legacy guess imported from OSM; once
+    a human stores a curation (``<project>/net/intersection.json``) the centre
+    junction(s) there are the decision. Deriving phases from the curation while
+    validating them against the legacy row made the job fail with
+    ``PhaseValidationError`` whenever the two differed, so every job path asks
+    this helper instead.
+
+    With a stored curation the first centre is used, or — when several centres
+    are listed — the one with the most kept entering arms (ties: first in
+    document order, see ``_centre_with_most_entering_arms``). Without one, the
+    project row's junction is returned unchanged, so an uncurated project
+    behaves exactly as before. `project` may be ``None`` when `document` is
+    supplied (the CLI has a document but no project row).
+    """
+    if document is None and project is not None and project.get("id"):
+        # Imported lazily: the API layer imports this module, so a top-level
+        # import here would be a cycle.
+        from app.api.projects import _project_dir
+
+        document = load_intersection(
+            intersection_path(_project_dir(project["id"]))
+        )
+    if document is not None and document.center_junctions:
+        return _centre_with_most_entering_arms(document, net)
+    return (project or {}).get("junction_id") or ""
 
 
 def curation_for_project(net, net_path, junction_id: str):
