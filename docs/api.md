@@ -356,8 +356,8 @@ skipped and listed in `result.skipped_periods`, never simulated with invented
 demand; `seeds` = config default (max 5); cycle chosen by Webster unless set.
 `cycle_s` fixes the cycle for every period in the request; `period_cycles`
 overrides per period — the ANDAR field workflow (the operator sets the cycle,
-e.g. 180 s, and the optimizer splits it across the two phases by demand;
-results carry `plan.cycle_source = "operator"`). Bounds still apply
+e.g. 180 s, and the optimizer splits it across the phase plan's phases by
+demand; results carry `plan.cycle_source = "operator"`). Bounds still apply
 (`MIN_CYCLE_S..MAX_CYCLE_S`).
 
 `202` → Job. `result` on done:
@@ -368,6 +368,12 @@ results carry `plan.cycle_source = "operator"`). Bounds still apply
 ```
 Periods with `no_data` are skipped and listed in `result.skipped_periods` with a
 message — never silently optimized.
+
+Each raw per-period result (additive, persisted with the job and served by
+`GET /projects/{id}/results/{result_id}`) also carries
+`"phases": [{"name", "movements"}]` — the phase plan the split was built from,
+in the same order as `plan.phases`: the stored `net/phases.json` when present,
+otherwise the per-approach default from `GET /phases`.
 
 ### GET /jobs/{job_id}
 `200` → Job (lifecycle above) · `404`

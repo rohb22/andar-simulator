@@ -4,8 +4,8 @@ Two things live here:
 
 * ``webster_two_phase`` — the original two-phase (North-South vs East-West)
   baseline of docs/tasks/phase-2.md Task 2.6. It is kept unchanged as the
-  legacy plan shape and is still tested; the optimizer stops using it in
-  addendum Task P.4.
+  legacy plan shape and is still tested; the optimizer stopped using it in
+  addendum Task P.4 (it now calls ``webster_phases``).
 * ``webster_phases`` — the addendum (Task P.2) K-phase plan: **one
   single-approach phase per green**, each phase's demand taken from its own
   approach. ``phase_y_for_plan`` builds the per-phase flow ratios from
@@ -42,9 +42,9 @@ Model assumptions (the tasks that own each number record them in
 * One approach green at a time (addendum C1): safety by construction, at the
   cost of capacity — each phase gets ~cycle/K instead of ~cycle/2.
 * Left turns are ``"permitted"`` in the phase record; single-approach phases
-  have no opposing green to yield to (addendum C1). ``movements`` is filled
-  from the stored phase plan in Task P.4; the Webster plan itself does not know
-  the junction's connections, so it carries an empty list.
+  have no opposing green to yield to (addendum C1). ``movements`` stays empty
+  here: the Webster plan itself does not know the junction's connections; the
+  optimizer (P.4) attaches the stored plan's movements.
 * Saturation flow and PCU weights come from ``app.vehicle_params`` and are still
   GUESS values, so Webster output is an *estimate* until those are cited.
 * ``lanes_by_approach`` / ``lanes_by_edge`` is the full approach width (left +
@@ -88,9 +88,10 @@ class TimingPhase:
 
     Shape per ``docs/api.md`` `Phase` (addendum P.2): ``name`` (the approach
     label, or ``"Phase n"`` while unnamed), ``green_s``, ``left_turns`` and
-    ``movements`` (``[[from_edge, to_edge], ...]``, all from one approach;
-    filled from the stored phase plan in Task P.4, empty here because Webster
-    only sees flow ratios).
+    ``movements`` (``[[from_edge, to_edge], ...]``, all from one approach).
+    ``webster_phases`` fills ``name`` from the phase plan; the optimizer (P.4)
+    attaches the plan's ``movements``, because the TLS writer greens a phase by
+    its movements.
     """
 
     name: str
@@ -99,15 +100,6 @@ class TimingPhase:
     # (including lefts) cannot conflict (docs/assumptions.md C1).
     left_turns: str = "permitted"
     movements: list[list[str]] = field(default_factory=list)
-
-    @property
-    def street(self) -> str:
-        """Legacy alias for the two-phase ``"NS"``/``"EW"`` phase id.
-
-        The two-phase consumers (candidates, TLS writer, plan text) still
-        address phases by street; Task P.4 moves them to the named phase model.
-        """
-        return self.name
 
 
 @dataclass
@@ -401,8 +393,9 @@ def webster_phases(
 
     ``names`` must match ``phase_y`` in length; it defaults to
     ``"Phase 1"…"Phase K"`` until the operator names the phases. The phases are
-    returned with ``left_turns="permitted"`` and empty ``movements`` (Task P.4
-    fills the movements from the stored phase plan).
+    returned with ``left_turns="permitted"`` and empty ``movements``; the
+    optimizer (P.4) attaches the movements from the phase plan the split was
+    built from.
     """
     y_values = [float(y) for y in phase_y]
     phase_count = len(y_values)

@@ -38,11 +38,10 @@ from two approaches would turn two approaches green together, which is exactly
 the unsafe case this design forbids, so a violation raises plainly. That is a
 programming error (a malformed plan), not user input.
 
-A plan whose phases declare no movements (the legacy two-phase `TimingPlan`
-from `webster_two_phase`) greens nothing: its links are all reported as having
-no phase. Addendum Task P.4 wires the optimizer to the stored single-approach
-plan; until then such a plan produces an all-red program, which the warning
-makes visible.
+A plan whose phases declare no movements greens nothing and is reported as such
+by the warning below. The optimizer attaches the stored/default plan's movements
+before it writes a program (addendum Task P.4), so a program it produces greens
+every phase; the warning is the visible guard for any other caller.
 
 Assumptions worth stating (recorded in `docs/assumptions.md` by the task that
 owns them):
@@ -273,8 +272,7 @@ def write_program_additional(
 
     net = load_net(net_path)
     # A phase that declares no movement greens nothing, so it cannot violate
-    # the single-approach rule; its links are reported by the warning below
-    # (this is the legacy two-phase plan until Task P.4 wires the stored one).
+    # the single-approach rule; its links are reported by the warning below.
     declared = [phase for phase in phases if phase.movements]
     if declared:
         validate_phases(net, junction_id, declared)

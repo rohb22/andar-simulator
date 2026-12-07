@@ -14,6 +14,12 @@ Every number printed is a **simulated estimate** (AGENTS.md §9), and every
 inferred dimension is printed next to it (AGENTS.md §7): a run on simple counts
 says ``observed totals + assumed splits`` and lists each assumption.
 
+The scheme is the project's **phase plan**: ``<out>/net/phases.json`` when one
+is stored beside the built network, otherwise the per-approach default (one
+phase per incoming approach, addendum P.1). Webster splits the cycle across
+those phases by demand and each phase's real movements are written into the
+signal program, so the reported plan is the plan that was simulated.
+
 Honest reporting, never a silent fill:
 
 * A period with no counts prints the ``no data`` refusal and is skipped; the
@@ -112,12 +118,14 @@ def _scenario_line(prefix: str, evaluation: dict) -> str:
 
 
 def _plan_line(plan) -> str:
-    """``NS 29s / EW 14s / cycle 51s`` (+ `` (operator-set)`` when fixed)."""
-    greens = {phase.street: phase.green_s for phase in plan.phases}
-    line = (
-        f"Plan   : NS {greens.get('NS', '?')}s / EW {greens.get('EW', '?')}s / "
-        f"cycle {plan.cycle_s}s"
-    )
+    """``phases: Northbound 30s / Eastbound 20s / ... / cycle 72s`` (+ operator).
+
+    One entry per phase, in the plan's own order. The phase names come from the
+    project's stored/default phase plan (``net/phases.json`` beside the built
+    net), which the optimizer splits; a phase serves exactly one approach.
+    """
+    phases = " / ".join(f"{phase.name} {phase.green_s}s" for phase in plan.phases)
+    line = f"Plan   : phases: {phases} / cycle {plan.cycle_s}s"
     if plan.cycle_source == "operator":
         line += " (operator-set)"
     return line
@@ -281,8 +289,9 @@ def build_parser() -> argparse.ArgumentParser:
     """Command-line interface (defaults per docs/tasks/phase-2.md Task 2.13)."""
     parser = argparse.ArgumentParser(
         description=(
-            "Optimize a two-phase scheme per time-of-day period from traffic "
-            "counts. Results are simulated estimates, not field measurements."
+            "Optimize a single-approach phase plan per time-of-day period from "
+            "traffic counts. Results are simulated estimates, not field "
+            "measurements."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )

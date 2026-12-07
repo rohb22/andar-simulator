@@ -16,7 +16,8 @@ whole point of the comparison (AGENTS §9):
   directs by hand; inventing a default signal program here would flatter the
   candidate.
 
-Candidates always apply the same two-phase `TimingPlan` (Task 2.6):
+Candidates always apply the same K-phase `TimingPlan` (addendum P.2/P.4: one
+single-approach phase per green, with the stored plan's movements):
 
 * **Signalized junction:** `write_program_additional` overrides the imported
   program in the same net — the base network is never rebuilt.
@@ -111,11 +112,11 @@ def candidate_scenario(
     additional = write_program_additional(
         scenario_net, junction_id, plan, workdir / f"{label}_program.add.xml"
     )
-    # `additional.warnings` reports movements no phase serves. The legacy
-    # two-phase plan (Task 2.6) declares no movements, so it greens nothing;
-    # addendum Task P.4 passes the stored single-approach phase plan instead and
-    # the warning disappears. `Scenario` has no warnings field yet, so the note
-    # is not reinterpreted here.
+    # `additional.warnings` reports movements no phase serves. The optimizer
+    # attaches the stored/default phase plan's movements (addendum Task P.4), so
+    # a run it drives greens every phase; any other caller that passes a plan
+    # without movements gets an all-red program and that warning. `Scenario` has
+    # no warnings field yet, so the note is not reinterpreted here.
     return Scenario(
         net_path=scenario_net,
         additional_paths=[additional.path],

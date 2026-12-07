@@ -10,10 +10,15 @@ One call per period, reusing the modules that own each step:
    every scenario of the period.
 3. **Before** — ``baseline.before_scenario`` (Task 2.9) evaluated across
    ``cfg.SEEDS`` (Task 2.10), cached by content hash (Task 2.11).
-4. **Webster baseline** — ``webster.pcu_rates_by_approach`` +
-   ``webster_two_phase`` (Task 2.6) from the period's own rows and the
-   junction's lane counts. A saturated intersection is clamped to
-   ``cfg.MAX_CYCLE_S`` and flagged, never silently presented as feasible.
+4. **Phase plan + Webster baseline** — the plan in force is the project's
+   stored ``<project>/net/phases.json`` or the per-approach default
+   (``phases.default_phases``, addendum P.1). ``webster.phase_y_for_plan``
+   builds one flow ratio per phase's approach edge and ``webster_phases``
+   (addendum P.2/P.4) splits the cycle across the K single-approach phases;
+   the plan's movements are attached to each `TimingPhase` so the TLS writer
+   greens exactly the stored movements (without them the program would be
+   all-red). A saturated intersection is clamped to ``cfg.MAX_CYCLE_S`` and
+   flagged, never silently presented as feasible.
 5. **Candidates** — ``candidates.generate_candidates`` (Task 2.7), each
    evaluated across the same seeds; the **lowest mean score** wins. An
    operator-set cycle stays fixed (Task 2.7 never varies it), so only the split
@@ -30,6 +35,8 @@ Honesty carried with every result (AGENTS.md §7, §9, §10):
   a result built on assumed splits says so;
 * ``cycle_source`` — ``"webster"`` or ``"operator"``, so a reader can tell who
   chose the cycle;
+* ``phases`` — the phase plan the split was built from (``name`` +
+  ``movements`` per phase), so a result can be traced to its phase list;
 * ``warning`` — present only when no candidate beat the before scenario.
 
 Two implementation notes:
@@ -71,11 +78,19 @@ from app.optimize.baseline import (
 from app.optimize.candidates import generate_candidates
 from app.optimize.evaluate import evaluate_across_seeds
 from app.optimize.geh import geh_level, geh_report
+from app.optimize.phases import (
+    PhasePlan,
+    default_phases,
+    load_phases,
+    phases_path,
+    plan_from_phases,
+)
 from app.optimize.tls import enforcer_net, junction_type
 from app.optimize.webster import (
     WebsterUnsatError,
     pcu_rates_by_approach,
-    webster_two_phase,
+    phase_y_for_plan,
+    webster_phases,
 )
 from app.sim.network import junction_approaches, load_net
 from app.sim.vtypes import write_vtypes
@@ -117,6 +132,10 @@ def optimize_period(
     `runner` follows the Task 2.10 contract (``None`` = run SUMO), so tests can
     inject canned metrics. `cache` is the Task 2.11 run cache (``None`` = off).
 
+    The phase plan is read from ``<project>/net/phases.json`` beside the built
+    net; with no stored plan the per-approach default is used (addendum P.1).
+    Every candidate therefore greens exactly one stored approach per phase.
+
     `progress_cb`, when given, is called after each candidate evaluation as
     ``progress_cb(done, total, step)`` (e.g. ``(15, 41, "evaluating candidate
     15/41")``) so a long job can report where it is (Task 3.7). The default
@@ -124,9 +143,11 @@ def optimize_period(
     exactly as it was.
 
     Returns either ``{"status": "no_data" | "saturated", "message", …}`` or a
-    complete result with ``before``, ``after``, ``plan``, ``candidates_top10``,
-    ``weights``, ``seeds``, ``validation``, ``demand_basis``, ``assumptions``,
-    ``cycle_source``, ``cache_hits`` and ``wall_time_s``.
+    complete result with ``before``, ``after``, ``plan``, ``phases``,
+    ``candidates_top10``, ``weights``, ``seeds``, ``validation``,
+    ``demand_basis``, ``assumptions``, ``cycle_source``, ``cache_hits`` and
+    ``wall_time_s``. ``phases`` is the phase plan the split was built from
+    (``[{name, movements}]``, in plan order).
     """
     if demand_format not in _SUPPORTED_FORMATS:
         raise ValueError(
@@ -187,11 +208,13 @@ def optimize_period(
         runner, before, routes_path, seeds, cfg, junction_id, weights, cache
     )
 
-    # 4. Webster baseline from this period's own demand.
+    # 4. The phase plan in force (stored net/phases.json, else the per-approach
+    #    default) and Webster's K-phase split from this period's own demand.
+    phase_plan = _load_phase_plan(net, junction_id, net_path)
     webster = _webster_plan(
-        net, junction_id, assigned, covered_seconds, cfg, fixed_cycle_s
+        net, junction_id, phase_plan, assigned, covered_seconds, cfg, fixed_cycle_s
     )
-    if isinstance(webster, dict):  # saturated beyond what a two-phase plan can serve
+    if isinstance(webster, dict):  # saturated beyond what the phase plan can serve
         return {
             "status": "saturated",
             "period_id": period_id,
@@ -200,6 +223,7 @@ def optimize_period(
             "message": webster["message"],
             "demand_basis": _demand_basis(demand_format),
             "assumptions": list(assumptions),
+            "phases": _phases_used(phase_plan),
             "before": before_result,
             "weights": weights,
             "seeds": seeds,
@@ -285,6 +309,7 @@ def optimize_period(
         "before": before_result,
         "after": after,
         "plan": best_plan,
+        "phases": _phases_used(phase_plan),
         "cycle_source": best_plan.cycle_source,
         "saturated": saturated,
         "candidates_top10": top,
@@ -293,6 +318,10 @@ def optimize_period(
         "cache_hits": cache_hits,
         "wall_time_s": round(time.perf_counter() - started, 1),
     }
+    # The phase plan's own warnings (an approach with no real movements, or one
+    # left out of the plan) belong with the numbers: they say a movement never
+    # gets green (addendum P.1, AGENTS.md §9).
+    notes = [*notes, *phase_plan.warnings]
     if notes:
         result["notes"] = notes
     if after["score_mean"] > before_result["score_mean"]:
@@ -396,29 +425,107 @@ def _candidate_net(net_path, plain_prefix, junction_id: str, workdir: Path) -> P
     return normalise_net_for_cache(variant)
 
 
-def _webster_plan(net, junction_id, assigned, covered_seconds, cfg, fixed_cycle_s):
-    """Webster's two-phase plan, or a ``{"message"}`` dict when unservable.
+def _load_phase_plan(net, junction_id: str, net_path) -> PhasePlan:
+    """The phase plan the optimizer splits: stored ``net/phases.json`` or default.
+
+    The file lives beside the built network at ``<project>/net/phases.json``
+    (``phases.PHASES_REL``, docs/api.md), which is the same folder as
+    ``net.net.xml`` for both a project folder and the CLI's ``--out`` tree. With
+    no stored plan the per-approach default is used, so optimize runs before
+    anyone edits the plan (addendum P.1). A malformed stored file raises rather
+    than silently reverting to the default (AGENTS.md §14, no silent fallbacks).
+    """
+    stored = load_phases(phases_path(Path(net_path).parent.parent))
+    if stored is None:
+        return default_phases(net, junction_id)
+    return plan_from_phases(net, junction_id, stored, source="stored")
+
+
+def _phases_used(phase_plan: PhasePlan) -> list[dict]:
+    """The plan used, in result shape: ``[{name, movements}]`` per phase."""
+    return [
+        {
+            "name": phase.name,
+            "movements": [list(movement) for movement in phase.movements],
+        }
+        for phase in phase_plan.phases
+    ]
+
+
+def _with_movements(plan, phase_plan: PhasePlan):
+    """Attach the phase plan's movements to the timing phases, in plan order.
+
+    Webster only computes greens from flow ratios, while the TLS writer (P.3)
+    greens a phase by its ``(from_edge, to_edge)`` movements. A plan without
+    them greens nothing (an all-red program), so the movements of the plan the
+    split was built from are copied here — same order, same approach each.
+    """
+    if len(plan.phases) != len(phase_plan.phases):
+        raise ValueError(
+            f"the Webster plan has {len(plan.phases)} phases but the phase plan "
+            f"has {len(phase_plan.phases)} — both must come from the same plan"
+        )
+    return replace(
+        plan,
+        phases=[
+            replace(
+                timing,
+                movements=[list(movement) for movement in source.movements],
+            )
+            for timing, source in zip(plan.phases, phase_plan.phases)
+        ],
+    )
+
+
+def _webster_plan(
+    net,
+    junction_id,
+    phase_plan: PhasePlan,
+    assigned,
+    covered_seconds,
+    cfg,
+    fixed_cycle_s,
+):
+    """Webster's K-phase plan, or a ``{"message"}`` dict when unservable.
+
+    One flow ratio per phase, taken from that phase's own approach edge
+    (``phase_y_for_plan``): the label→edge map comes from
+    `junction_approaches`, the PCU rates from the period's rows. The operator
+    cycle, when given, is split and never changed.
 
     A saturated intersection (``WebsterUnsatError``) is retried at
     ``cfg.MAX_CYCLE_S`` and flagged ``saturated``: the honest response to
-    demand the two phases cannot size is the longest allowed cycle plus a
-    warning, not a plan that pretends to be feasible. An operator-set cycle is
-    never replaced — if it cannot serve the demand the period is refused.
+    demand the phases cannot size is the longest allowed cycle plus a warning,
+    not a plan that pretends to be feasible. An operator-set cycle is never
+    replaced — if it cannot serve the demand the period is refused.
 
     Returns ``(TimingPlan, saturated: bool, notes: list[str])`` or
-    ``{"message": str}``.
+    ``{"message": str}``. The returned plan carries the phase plan's movements.
     """
     pcu_by_approach = pcu_rates_by_approach(assigned, covered_seconds)
-    lanes_by_approach = {
-        approach.label: approach.lane_count
-        for approach in junction_approaches(net, junction_id)
+    approaches = junction_approaches(net, junction_id)
+    edge_by_label = {approach.label: approach.edge_id for approach in approaches}
+    pcu_by_edge = {
+        edge: pcu_by_approach[label]
+        for label, edge in edge_by_label.items()
+        if label in pcu_by_approach
     }
+    lanes_by_edge = {
+        approach.edge_id: approach.lane_count for approach in approaches
+    }
+    phase_y = phase_y_for_plan(
+        pcu_by_edge, lanes_by_edge, [phase.from_edge for phase in phase_plan.phases]
+    )
+    names = [phase.name for phase in phase_plan.phases]
     notes: list[str] = []
 
     try:
         return (
-            webster_two_phase(
-                pcu_by_approach, lanes_by_approach, cfg, fixed_cycle_s=fixed_cycle_s
+            _with_movements(
+                webster_phases(
+                    phase_y, cfg, fixed_cycle_s=fixed_cycle_s, names=names
+                ),
+                phase_plan,
             ),
             False,
             notes,
@@ -438,8 +545,8 @@ def _webster_plan(net, junction_id, assigned, covered_seconds, cfg, fixed_cycle_
         )
 
     try:
-        plan = webster_two_phase(
-            pcu_by_approach, lanes_by_approach, cfg, fixed_cycle_s=cfg.MAX_CYCLE_S
+        plan = webster_phases(
+            phase_y, cfg, fixed_cycle_s=cfg.MAX_CYCLE_S, names=names
         )
     except WebsterUnsatError as error:
         return {
@@ -449,7 +556,7 @@ def _webster_plan(net, junction_id, assigned, covered_seconds, cfg, fixed_cycle_
             )
         }
     # A clamped Webster cycle is still Webster's, not an operator's choice.
-    return replace(plan, cycle_source="webster"), True, notes
+    return _with_movements(replace(plan, cycle_source="webster"), phase_plan), True, notes
 
 
 def _validation(

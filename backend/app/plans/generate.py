@@ -8,12 +8,17 @@ follow at the junction.
 Two framings, same numbers:
 
 * ``enforcer_plan_text`` — for an **unsignalized** junction that the optimizer
-  converted into a two-phase signal (``after.label == "enforcer"``). The reader
-  is waving traffic through by hand, so the phases read "Hold North-South
-  traffic N seconds".
+  converted into a signal (``after.label == "enforcer"``). The reader is
+  waving traffic through by hand, so every phase is one sentence:
+  "Phase i: Hold <approach> N seconds (all turns allowed)".
 * ``signalized_plan_text`` — for an existing signal (``after.label ==
-  "candidate"``). The reader is programming a controller, so the phases read
-  "Green to North-South N seconds (+3 s yellow, 1 s all-red)".
+  "candidate"``). The reader is programming a controller, so each phase reads
+  "Phase i: Green to <approach> Ns (+3s yellow, 1s all-red)".
+
+One line per phase, in the plan's own order (addendum P.3/P.4): a phase serves
+exactly one approach, so "all turns allowed" is safe by construction and the
+phase name comes from the stored/default phase plan ("Northbound",
+"Arm 201", or the operator's own name).
 
 Both end with three footer lines, in this order, never omitted:
 
@@ -41,9 +46,6 @@ from datetime import datetime, timezone
 # `PlanOutput.objective`) so a plan can never be read without its criterion.
 OBJECTIVE_TEXT = "min w1*avg_delay + w2*avg_queue - w3*throughput"
 
-# Street groups as a reader says them. Two phases only (Task 2.6).
-_STREET_NAMES = {"NS": "North-South", "EW": "East-West"}
-
 # Footer wording, shared so both framings cannot drift apart.
 _SOURCE_LINE = (
     "Source: microsimulation (SUMO) — simulated estimate, not a field measurement."
@@ -69,15 +71,16 @@ def enforcer_plan_text(period_result: dict, name: str = "Intersection") -> str:
 
     `name` is the project's intersection name; the default keeps the function
     usable on a bare result (e.g. in a test or a printout) without inventing a
-    location.
+    location. One line per phase, in the plan's order.
     """
     plan = _plan_dict(period_result["plan"])
-    greens = _greens(plan)
     lines = [
         plan_header(name, period_result["window"], period_result["period_label"]),
-        f"  Phase 1: Hold {_street('NS')} traffic {greens['NS']} seconds "
-        "(left turns allowed)",
-        f"  Phase 2: Hold {_street('EW')} traffic {greens['EW']} seconds",
+        *[
+            f"  Phase {index}: Hold {phase['name']} "
+            f"{int(phase['green_s'])} seconds (all turns allowed)"
+            for index, phase in enumerate(_phases(plan), start=1)
+        ],
         "  " + _cycle_line(plan),
         _expected_line(period_result),
     ]
@@ -89,18 +92,18 @@ def signalized_plan_text(period_result: dict, name: str = "Intersection") -> str
 
     The clearance times are attached to each green instead of appearing only in
     the cycle line, because an operator programming a controller places yellow
-    and all-red after the green they terminate.
+    and all-red after the green they terminate. One line per phase, in order.
     """
     plan = _plan_dict(period_result["plan"])
-    greens = _greens(plan)
     yellow = _seconds(plan["yellow_s"])
     all_red = _seconds(plan["all_red_s"])
     lines = [
         plan_header(name, period_result["window"], period_result["period_label"]),
-        f"  Phase 1: Green to {_street('NS')} {greens['NS']}s "
-        f"(+{yellow}s yellow, {all_red}s all-red)",
-        f"  Phase 2: Green to {_street('EW')} {greens['EW']}s "
-        f"(+{yellow}s yellow, {all_red}s all-red)",
+        *[
+            f"  Phase {index}: Green to {phase['name']} "
+            f"{int(phase['green_s'])}s (+{yellow}s yellow, {all_red}s all-red)"
+            for index, phase in enumerate(_phases(plan), start=1)
+        ],
         "  " + _cycle_line(plan),
         _expected_line(period_result),
     ]
@@ -291,28 +294,25 @@ def _plan_dict(plan) -> dict:
     return dict(plan)
 
 
-def _greens(plan: dict) -> dict[str, int]:
-    """Green seconds per street; a plan without both phases is a caller bug.
+def _phases(plan: dict) -> list[dict]:
+    """The plan's phases as plain dicts, in plan order.
 
-    Accepts both phase shapes: the current one names the phase (``name``) and
-    the pre-P.2 shape called it ``street``, so results stored before the
-    single-approach phases still render their plan text.
+    Each phase must carry ``name`` (the approach the phase serves) and
+    ``green_s``; a plan without phases is a caller bug, never printed as an
+    empty plan. Names come from the stored/default phase plan (P.2 replaced the
+    two-phase ``NS``/``EW`` street ids, so only ``name`` is read).
     """
-    greens: dict[str, int] = {}
-    for phase in plan["phases"]:
-        phase = _phase_dict(phase)
-        name = phase.get("name")
-        if name is None:
-            name = phase["street"]
-        greens[name] = int(phase["green_s"])
-    missing = [street for street in _STREET_NAMES if street not in greens]
-    if missing:
-        raise KeyError(
-            "plan is missing a green phase for "
-            + ", ".join(missing)
-            + f"; got phases {plan['phases']!r}"
-        )
-    return greens
+    phases = [_phase_dict(phase) for phase in plan["phases"]]
+    if not phases:
+        raise KeyError(f"plan has no phases to print; got {plan!r}")
+    for phase in phases:
+        for key in ("name", "green_s"):
+            if key not in phase:
+                raise KeyError(
+                    f"phase {phase!r} has no {key!r} — a plan text needs one "
+                    "named green per phase"
+                )
+    return phases
 
 
 def _phase_dict(phase) -> dict:
@@ -327,11 +327,6 @@ def _assumption_dict(assumption) -> dict:
     if is_dataclass(assumption) and not isinstance(assumption, type):
         return asdict(assumption)
     return dict(assumption)
-
-
-def _street(street: str) -> str:
-    """``"NS"`` → ``"North-South"`` (the wording AGENTS.md §9 uses)."""
-    return _STREET_NAMES[street]
 
 
 def _seconds(value: float) -> str:

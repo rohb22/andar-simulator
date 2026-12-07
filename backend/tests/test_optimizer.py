@@ -19,7 +19,9 @@ Canned arithmetic (weights ``{1, 1, 0.05}``):
 The AM fixture demand gives a small flow ratio, so Webster's free cycle is
 clamped to ``MIN_CYCLE_S = 45`` and the candidate cycles are ``45, 55, 65``: the
 55 s candidates therefore win, proving the pick is a comparison rather than a
-position.
+position. The fixture's junction has four approaches, so the phase plan is the
+four single-approach phases N, E, S, W (addendum P.1/P.4), and every planned
+phase carries that approach's real movements.
 
 The observed/simulated counts are chosen so the GEH check is exercised for real:
 the AM rows cover one hour (3600 s) and the eval window is 1800 s, so observed
@@ -36,6 +38,7 @@ from app import config
 from app.demand.csv_parse import CountsRow
 from app.demand.expand import Assumption
 from app.optimize.optimizer import optimize_period
+from app.optimize.phases import Phase, phases_path, save_phases
 from app.optimize.tls import junction_type, set_junction_type
 from app.sim.build_net import build_from_osm
 
@@ -202,6 +205,38 @@ def test_optimize_period_picks_the_lowest_score_candidate(
         result["candidates_top10"][0]["score_mean"] == result["after"]["score_mean"]
     )
 
+    # The optimizer used the default single-approach plan: one phase per
+    # approach, named and ordered N, E, S, W (addendum P.1/P.4).
+    assert [phase["name"] for phase in result["phases"]] == [
+        "Northbound",
+        "Eastbound",
+        "Southbound",
+        "Westbound",
+    ]
+    assert [phase.name for phase in chosen.phases] == [
+        "Northbound",
+        "Eastbound",
+        "Southbound",
+        "Westbound",
+    ]
+    # Each phase carries exactly its own approach's real movements, in the same
+    # order as the phase plan, so the TLS writer greens the stored movements
+    # instead of writing an all-red program.
+    assert [phase.movements for phase in chosen.phases] == [
+        phase["movements"] for phase in result["phases"]
+    ]
+    edge_by_name = {
+        "Northbound": "201",
+        "Eastbound": "202",
+        "Southbound": "203",
+        "Westbound": "204",
+    }
+    for phase in result["phases"]:
+        assert phase["movements"]
+        assert {movement[0] for movement in phase["movements"]} == {
+            edge_by_name[phase["name"]]
+        }
+
     # The pick is the minimum: sorting the reported candidates ascending and
     # taking the first agrees with `after`, and no candidate is better than it.
     reported = [entry["score_mean"] for entry in result["candidates_top10"]]
@@ -235,6 +270,57 @@ def test_optimize_period_picks_the_lowest_score_candidate(
     # No SUMO ran, so no cache was consulted.
     assert result["cache_hits"] == 0
     assert result["wall_time_s"] >= 0.0
+
+
+def test_stored_phase_plan_is_the_plan_that_is_split_and_greened(
+    tmp_path: Path,
+) -> None:
+    """A stored ``net/phases.json`` replaces the default plan: names, order, K.
+
+    Two phases (N, E) instead of the four-approach default: the split must have
+    K = 2 (8 s of clearance, not 16), the phase names must be the stored ones,
+    and the approaches left out are reported as never green rather than
+    silently given a phase.
+    """
+    plain_prefix = tmp_path / "plain" / "base"
+    net_path = build_from_osm(FIXTURE_OSM, tmp_path / "net", plain_prefix)
+    save_phases(
+        phases_path(tmp_path),
+        [
+            Phase(
+                id="p1",
+                name="North leg",
+                movements=(("201", "-202"), ("201", "-203"), ("201", "-204")),
+            ),
+            Phase(
+                id="p2",
+                name="East leg",
+                movements=(("202", "-203"), ("202", "-204"), ("202", "-201")),
+            ),
+        ],
+    )
+
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+    result = _optimize((net_path, plain_prefix), AM_PERIOD, rows, runner)
+
+    assert result["status"] == "complete"
+    assert [phase["name"] for phase in result["phases"]] == ["North leg", "East leg"]
+    assert [phase.name for phase in result["plan"].phases] == [
+        "North leg",
+        "East leg",
+    ]
+    assert [phase.movements for phase in result["plan"].phases] == [
+        [["201", "-202"], ["201", "-203"], ["201", "-204"]],
+        [["202", "-203"], ["202", "-204"], ["202", "-201"]],
+    ]
+    # K = 2 phases: 2 * (3 + 1) = 8 s of clearance per cycle.
+    assert sum(phase.green_s for phase in result["plan"].phases) + 8 == (
+        result["plan"].cycle_s
+    )
+    notes = " ".join(result.get("notes", []))
+    assert "203" in notes and "never gets green" in notes
+    assert "204" in notes and "never gets green" in notes
 
 
 def test_signalized_junction_candidates_keep_the_candidate_label(
@@ -310,9 +396,10 @@ def test_operator_cycle_is_held_fixed_across_every_candidate(
     assert {call["cycle"] for call in runner.calls if call["cycle"] is not None} == {
         180
     }
-    # The greens still sum into the cycle (8 s of clearance per cycle).
-    greens = {phase.street: phase.green_s for phase in result["plan"].phases}
-    assert greens["NS"] + greens["EW"] + 8 == 180
+    # The four single-approach phases still sum into the operator's cycle:
+    # 4 interchanges * (3 s yellow + 1 s all-red) = 16 s of clearance.
+    greens = {phase.name: phase.green_s for phase in result["plan"].phases}
+    assert sum(greens.values()) + 16 == 180
 
 
 def test_simple_format_result_carries_the_basis_and_assumptions(

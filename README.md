@@ -75,9 +75,13 @@ Outputs land in `--out` (default `data\tmp\run1`):
 ```
 
 For each time-of-day period with data: evaluates the "before" scenario (the
-imported network as-is), computes a Webster two-phase baseline, searches
-bounded cycle/split candidates scored by real SUMO runs across fixed seeds,
-and prints before/after metrics with variance plus GEH validation. Results
+imported network as-is), splits the cycle across the project's **phase plan**
+(one phase per approach, from `net/phases.json` or the per-approach default;
+addendum P.1/P.4) with Webster's K-phase split, searches bounded cycle/split
+candidates scored by real SUMO runs across fixed seeds, and prints before/after
+metrics with variance plus GEH validation. The printed plan line names every
+phase (`phases: Northbound 11s / Eastbound 8s / ... / cycle 51s`), and each
+phase's real movements are written into the simulated signal program. Results
 are cached, so an identical re-run takes seconds. Two more committed sample
 CSVs demonstrate the simple input formats: `demand_simple.csv`
 (intersection totals per time bin) and `demand_simple_approach.csv` (totals

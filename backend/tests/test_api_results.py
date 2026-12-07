@@ -84,8 +84,18 @@ def _plan_output(
             "all_red_s": 1.0,
             "cycle_source": "webster",
             "phases": [
-                {"street": "NS", "green_s": 29, "left_turns": "permitted"},
-                {"street": "EW", "green_s": 27, "left_turns": "permitted"},
+                {
+                    "name": "Northbound",
+                    "green_s": 26,
+                    "left_turns": "permitted",
+                    "movements": [["201", "-203"]],
+                },
+                {
+                    "name": "Eastbound",
+                    "green_s": 26,
+                    "left_turns": "permitted",
+                    "movements": [["202", "-204"]],
+                },
             ],
             "min_green_s": 7,
             "max_cycle_s": 240,
@@ -93,8 +103,8 @@ def _plan_output(
         "text": (
             "Intersection: Fixture crossing\n"
             f"Period: {window} ({period_label})\n"
-            "  Phase 1: Hold North-South traffic 29 seconds (left turns allowed)\n"
-            "  Phase 2: Hold East-West traffic 27 seconds\n"
+            "  Phase 1: Hold Northbound 26 seconds (all turns allowed)\n"
+            "  Phase 2: Hold Eastbound 26 seconds (all turns allowed)\n"
             "  Cycle: 60 seconds + 4 seconds clearance per change\n"
             "Expected: avg delay 40s -> 25s (simulated)"
         ),

@@ -30,7 +30,7 @@ Three projects, all **synthetic** (AGENTS.md §2.4: never fake realism):
 
 1. ``fixture-crossing`` — the committed fixture as imported (a priority
    junction), with the full-format counts covering all four periods. The
-   resulting plans are enforcer plans (hold NS / hold EW).
+   resulting plans are enforcer plans (hold one approach at a time).
 2. ``fixture-crossing-signalized`` — the same fixture with the junction type
    edited to ``traffic_light`` in a scratch copy (the committed base and its
    OSM file are never modified), same counts. The plans are signalized timing.

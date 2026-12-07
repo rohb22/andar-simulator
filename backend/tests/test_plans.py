@@ -1,20 +1,20 @@
-"""Tests for the human-executable plan text (Task 2.14).
+"""Tests for the human-executable plan text (Task 2.14, addendum P.4).
 
 Pure formatting, so every input is a canned `optimize_period` result written
-literally here — no SUMO, no network, no files. The canned numbers are the Task
-2.6 worked example, so the expected text is checkable by hand:
+literally here — no SUMO, no network, no files. The canned numbers are the
+single-approach phase shape the optimizer now produces (addendum P.2/P.4): one
+phase per approach, in plan order.
 
-* Webster free cycle: ``g_NS = 29``, ``g_EW = 14``, clearance ``3 + 1 = 4`` s per
-  change; ``29 + 14 + 2 * 4 = 51`` s cycle (two interchanges per cycle).
-* Operator cycle: 180 s fixed, split ``g_NS = 115``, ``g_EW = 57``;
-  ``115 + 57 + 2 * 4 = 180`` s.
+* Free cycle: 30 + 20 + 10 s greens and 3 phases × (3 + 1) s clearance = 72 s.
+* Operator cycle: 180 s fixed, split 101 + 56 + 11 s + 3 × 4 s = 180 s.
 * Improvement arithmetic for the AM result: ``24 - 38 = -14`` s delay,
   ``4 - 6 = -2`` veh queue, ``900 - 800 = +100`` veh/h throughput.
 * GEH percentage ``85.7`` prints as ``86`` with ``:.0f``.
 
 The plan dataclass comes from Task 2.6 (and is converted with ``asdict`` here)
 because that is what an in-memory optimizer result carries; the signalized case
-uses a plain dict plan to prove both forms are accepted.
+uses a plain dict plan to prove both forms are accepted. Every plan text is
+checked line by line, so a phase that is dropped or reordered fails the test.
 """
 
 from dataclasses import asdict
@@ -130,14 +130,20 @@ def _run(label: str, delay: float, queue: float, throughput: float) -> dict:
     }
 
 
-def _webster_plan() -> TimingPlan:
-    """29 + 14 + 2 * (3 + 1) = 51 s; Webster free cycle (Task 2.6)."""
+def _phase_plan() -> TimingPlan:
+    """30 + 20 + 10 + 3 * (3 + 1) = 72 s; three single-approach phases."""
     return TimingPlan(
-        cycle_s=51,
+        cycle_s=72,
         cycle_source="webster",
         yellow_s=3.0,
         all_red_s=1.0,
-        phases=[TimingPhase("NS", 29), TimingPhase("EW", 14)],
+        phases=[
+            TimingPhase(
+                "Northbound", 30, movements=[["201", "-203"], ["201", "-202"]]
+            ),
+            TimingPhase("Eastbound", 20, movements=[["202", "-204"]]),
+            TimingPhase("Southbound", 10, movements=[["203", "-201"]]),
+        ],
         min_green_s=7,
         max_cycle_s=240,
     )
@@ -160,7 +166,7 @@ def _enforcer_result(assumptions: list | None = None) -> dict:
         "seeds": [3, 7, 11],
         "before": _run("before", 38.0, 6.0, 800.0),
         "after": _run("enforcer", 24.0, 4.0, 900.0),
-        "plan": _webster_plan(),
+        "plan": _phase_plan(),
         "cycle_source": "webster",
         "validation": {
             "status": "matches",
@@ -177,19 +183,25 @@ def _signalized_result() -> dict:
     """Same numbers, already existing signal: label ``candidate``, dict plan."""
     result = _enforcer_result()
     result["after"] = _run("candidate", 24.0, 4.0, 900.0)
-    result["plan"] = asdict(_webster_plan())
+    result["plan"] = asdict(_phase_plan())
     return result
 
 
 def _operator_result() -> dict:
-    """Operator-set 180 s cycle: 115 + 57 + 2 * 4 = 180 s."""
+    """Operator-set 180 s cycle: 101 + 56 + 11 + 3 * 4 = 180 s."""
     result = _enforcer_result()
     result["plan"] = TimingPlan(
         cycle_s=180,
         cycle_source="operator",
         yellow_s=3.0,
         all_red_s=1.0,
-        phases=[TimingPhase("NS", 115), TimingPhase("EW", 57)],
+        phases=[
+            TimingPhase(
+                "Northbound", 101, movements=[["201", "-203"], ["201", "-202"]]
+            ),
+            TimingPhase("Eastbound", 56, movements=[["202", "-204"]]),
+            TimingPhase("Southbound", 11, movements=[["203", "-201"]]),
+        ],
         min_green_s=7,
         max_cycle_s=240,
     )
@@ -197,19 +209,20 @@ def _operator_result() -> dict:
     return result
 
 
-def test_enforcer_plan_text_matches_the_agents_section_9_format() -> None:
+def test_enforcer_plan_text_holds_one_approach_per_phase() -> None:
     text = enforcer_plan_text(_enforcer_result())
     lines = text.splitlines()
 
     assert lines[0] == "Intersection: Intersection"
     assert lines[1] == "Period: 07:00-09:00 (AM Peak)"
+    # One line per phase, in plan order, each naming its own approach.
     assert (
-        "  Phase 1: Hold North-South traffic 29 seconds (left turns allowed)"
-        in lines
+        "  Phase 1: Hold Northbound 30 seconds (all turns allowed)" in lines
     )
-    assert "  Phase 2: Hold East-West traffic 14 seconds" in lines
-    # 3 s yellow + 1 s all-red = 4 s of clearance per change.
-    assert "  Cycle: 51 seconds + 4 seconds clearance per change" in lines
+    assert "  Phase 2: Hold Eastbound 20 seconds (all turns allowed)" in lines
+    assert "  Phase 3: Hold Southbound 10 seconds (all turns allowed)" in lines
+    # 3 phases * (3 s yellow + 1 s all-red) = 12 s of clearance per cycle.
+    assert "  Cycle: 72 seconds + 4 seconds clearance per change" in lines
     # 38 s -> 24 s, rounded to whole seconds.
     assert "Expected: avg delay 38s -> 24s (simulated)" in lines
 
@@ -228,9 +241,10 @@ def test_signalized_plan_text_frames_the_same_greens_as_signal_timing() -> None:
 
     assert lines[0] == "Intersection: Intersection"
     assert lines[1] == "Period: 07:00-09:00 (AM Peak)"
-    assert "  Phase 1: Green to North-South 29s (+3s yellow, 1s all-red)" in lines
-    assert "  Phase 2: Green to East-West 14s (+3s yellow, 1s all-red)" in lines
-    assert "  Cycle: 51 seconds + 4 seconds clearance per change" in lines
+    assert "  Phase 1: Green to Northbound 30s (+3s yellow, 1s all-red)" in lines
+    assert "  Phase 2: Green to Eastbound 20s (+3s yellow, 1s all-red)" in lines
+    assert "  Phase 3: Green to Southbound 10s (+3s yellow, 1s all-red)" in lines
+    assert "  Cycle: 72 seconds + 4 seconds clearance per change" in lines
     assert "Expected: avg delay 38s -> 24s (simulated)" in lines
     assert lines[-3:] == [SOURCE_LINE, VALIDATION_LINE, OBJECTIVE_LINE]
 
@@ -242,7 +256,7 @@ def test_operator_cycle_is_marked_operator_set_in_both_texts() -> None:
         # The operator chose the cycle; the tool only split it.
         assert "Cycle: 180 seconds (operator-set — split by demand)" in text
         assert "Cycle: 180 seconds +" not in text
-        assert "115" in text
+        assert "  Phase 1: " in text and "101" in text
         assert SOURCE_LINE in text
 
 
@@ -307,12 +321,12 @@ def test_plans_payload_keys_match_the_api_plan_output_schema() -> None:
     assert plan["text"].startswith("Intersection: National Ave x Tupi St\n")
 
     # The plan is a plain dict, not the Task 2.6 dataclass (JSON payload).
-    assert plan["plan"]["cycle_s"] == 51
+    assert plan["plan"]["cycle_s"] == 72
     assert plan["plan"]["phases"][0] == {
-        "name": "NS",
-        "green_s": 29,
+        "name": "Northbound",
+        "green_s": 30,
         "left_turns": "permitted",
-        "movements": [],
+        "movements": [["201", "-203"], ["201", "-202"]],
     }
 
     assert plan["before"]["avg_delay_s"] == 38.0
@@ -350,7 +364,7 @@ def test_payload_kind_follows_the_scenario_and_skips_incomplete_periods() -> Non
     assert [plan["period_id"] for plan in payload["plans"]] == ["am_peak"]
     plan = payload["plans"][0]
     assert plan["kind"] == "signalized"
-    assert "Green to North-South" in plan["text"]
+    assert "Green to Northbound" in plan["text"]
     # An assumed-values result must say so in the payload's own list, not only
     # in the text.
     assumed = plans_payload([_enforcer_result([TURN_SPLIT])], "Fixture crossing")

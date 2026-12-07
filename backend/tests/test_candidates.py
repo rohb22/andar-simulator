@@ -1,17 +1,31 @@
-"""Tests for the bounded candidate grid (docs/tasks/phase-2.md Task 2.7).
+"""Tests for the bounded candidate grid (docs/tasks/phase-2.md Task 2.7 and the
+addendum Task P.4 K-phase generalisation).
 
 The worked Webster examples from Task 2.6 are reused: the free-cycle plan is
 51 s with NS 29 / EW 14 (lost time L = 51 - 43 = 8 s, base NS share
 29/43 = 0.6744), the operator plan is 180 s with NS 115 / EW 57 (L = 8 s,
-base share 115/172 = 0.6686). Every expected number below is hand-computed in a
-comment so a formula change cannot pass silently.
+base share 115/172 = 0.6686). For K = 2 the new rule (scale the first phase's
+share, renormalize the rest) is arithmetic-identical to Task 2.7's (NS scaled,
+EW takes the rest), so those numbers are unchanged and every expected number is
+hand-computed in a comment. The K-phase tests at the end do the same for four
+and five single-approach phases.
+
+Rule (P.4): the first phase's share is scaled, and the remaining phases
+renormalize over the leftover share. For K = 2 that is the legacy "NS scaled,
+EW takes the rest"; for K > 2 the other phases keep their proportions to each
+other.
 """
 
 from dataclasses import replace
 
 from app import config
 from app.optimize.candidates import generate_candidates, validate_plan
-from app.optimize.webster import TimingPhase, webster_two_phase
+from app.optimize.webster import (
+    TimingPhase,
+    TimingPlan,
+    webster_phases,
+    webster_two_phase,
+)
 
 WORKED_PCU = {"N": 800, "S": 600, "E": 400, "W": 300}
 ONE_LANE_EACH = {"N": 1, "S": 1, "E": 1, "W": 1}
@@ -31,7 +45,7 @@ def _pairs(plans):
     """(cycle, g_NS, g_EW) for each plan, in order."""
     result = []
     for plan in plans:
-        greens = {phase.street: phase.green_s for phase in plan.phases}
+        greens = {phase.name: phase.green_s for phase in plan.phases}
         result.append((plan.cycle_s, greens["NS"], greens["EW"]))
     return result
 
@@ -50,7 +64,7 @@ def test_free_cycle_grid_is_bounded_valid_unique_and_contains_the_base():
     # Every candidate is executable as-is.
     for plan in candidates:
         assert validate_plan(plan, config) == []
-        greens = {phase.street: phase.green_s for phase in plan.phases}
+        greens = {phase.name: phase.green_s for phase in plan.phases}
         # Greens + L = cycle (L = 2 * (3 + 1) = 8 s).
         assert sum(greens.values()) + 8 == plan.cycle_s
 
@@ -98,7 +112,7 @@ def test_operator_cycle_is_held_fixed_and_only_the_split_is_searched():
     for plan in candidates:
         assert plan.cycle_source == "operator"
         assert plan.cycle_s == 180
-        greens = {phase.street: phase.green_s for phase in plan.phases}
+        greens = {phase.name: phase.green_s for phase in plan.phases}
         # G = 180 - 8 = 172 s, so the greens always add up to 172.
         assert greens["NS"] + greens["EW"] == 172
         assert validate_plan(plan, config) == []
@@ -138,3 +152,94 @@ def test_validate_plan_flags_short_greens_and_out_of_range_cycle():
     assert "outside the allowed" in validate_plan(too_long, config)[0]
     too_short = replace(base, cycle_s=config.MIN_CYCLE_S - 1)
     assert "outside the allowed" in validate_plan(too_short, config)[0]
+
+
+# --- K single-approach phases (addendum P.4) -------------------------------
+
+
+def test_k_phase_grid_scales_the_first_phase_and_keeps_the_rest_proportional():
+    # Operator 180 s, 4 single-approach phases: L = 4 * 4 = 16 s, G = 164 s.
+    # Webster greens from y = [.36, .24, .20, .10] (Y = .90):
+    #   g = round(164 * y_i / .90) -> 66, 44, 36, 18 (66 + 44 + 36 + 18 = 164).
+    base = webster_phases(
+        [0.36, 0.24, 0.20, 0.10],
+        config,
+        fixed_cycle_s=180,
+        names=["Northbound", "Eastbound", "Southbound", "Westbound"],
+    )
+    assert [phase.green_s for phase in base.phases] == [66, 44, 36, 18]
+
+    candidates = generate_candidates(base, config, config.MAX_CANDIDATES)
+
+    # One operator cycle (never varied) * five split factors, base first.
+    assert len(candidates) == 5
+    assert {plan.cycle_s for plan in candidates} == {180}
+    assert candidates[0] == base
+    for plan in candidates:
+        assert validate_plan(plan, config) == []
+        # The template's names and order, never re-derived from the junction.
+        assert [phase.name for phase in plan.phases] == [
+            "Northbound",
+            "Eastbound",
+            "Southbound",
+            "Westbound",
+        ]
+        # Greens + L = the operator's cycle: never changed.
+        assert sum(phase.green_s for phase in plan.phases) + 16 == 180
+
+    # s = 0.8 squeezes the first phase's 66 s share; s = 1.2 stretches it.
+    squeezed = min(candidates, key=lambda plan: plan.phases[0].green_s)
+    stretched = max(candidates, key=lambda plan: plan.phases[0].green_s)
+    assert squeezed.phases[0].green_s < 66 < stretched.phases[0].green_s
+    # The other phases keep their proportions to each other (44 : 36 : 18).
+    for plan in (squeezed, stretched):
+        others = [phase.green_s for phase in plan.phases[1:]]
+        assert others[0] > others[1] > others[2]
+
+
+def test_candidates_keep_each_phases_name_and_movements():
+    # A 3-phase template carrying movements, as the optimizer (P.4) builds it:
+    # 30 + 20 + 10 + 3 * (3 + 1) = 72 s.
+    template = TimingPlan(
+        cycle_s=72,
+        cycle_source="operator",
+        yellow_s=config.YELLOW_S,
+        all_red_s=config.ALL_RED_S,
+        phases=[
+            TimingPhase("Northbound", 30, movements=[["201", "-203"]]),
+            TimingPhase("Eastbound", 20, movements=[["202", "-204"]]),
+            TimingPhase("Southbound", 10, movements=[["203", "-201"]]),
+        ],
+        min_green_s=config.MIN_GREEN_S,
+        max_cycle_s=config.MAX_CYCLE_S,
+    )
+    candidates = generate_candidates(template, config, config.MAX_CANDIDATES)
+
+    assert candidates
+    for plan in candidates:
+        assert [(phase.name, phase.movements) for phase in plan.phases] == [
+            ("Northbound", [["201", "-203"]]),
+            ("Eastbound", [["202", "-204"]]),
+            ("Southbound", [["203", "-201"]]),
+        ]
+        assert sum(phase.green_s for phase in plan.phases) + 12 == 72
+
+
+def test_k_phase_cycle_floor_is_never_swept_below():
+    # Five single-approach phases need >= 5 * (7 + 3 + 1) = 55 s; Webster's free
+    # cycle is floored to 55 s (P.2), so the sweep can never go below it:
+    # C_w = 55 -> 35 and 45 clamp to the floor 55, leaving {55, 65, 75}.
+    base = webster_phases([0.001] * 5, config)
+    assert base.cycle_s == 55
+
+    candidates = generate_candidates(base, config, config.MAX_CANDIDATES)
+    assert {plan.cycle_s for plan in candidates} == {55, 65, 75}
+    assert min(plan.cycle_s for plan in candidates) == 55
+
+    # validate_plan names the floor: a 5-phase plan at 50 s is inside the
+    # MIN_CYCLE_S..MAX_CYCLE_S range but too short for five greens + clearances.
+    too_short = replace(base, cycle_s=50)
+    errors = validate_plan(too_short, config)
+    assert len(errors) == 1
+    assert "single-approach phases" in errors[0]
+    assert "at least 55 s" in errors[0]

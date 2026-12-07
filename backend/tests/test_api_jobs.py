@@ -350,17 +350,31 @@ def _fake_complete_result(period: tuple) -> dict:
         "after": {"label": "enforcer", "metrics_mean": after, "score_mean": 2.0,
                   "score_std": 0.0},
         "plan": {
-            "cycle_s": 60,
+            "cycle_s": 64,
             "yellow_s": 3.0,
             "all_red_s": 1.0,
             "cycle_source": "webster",
             "phases": [
-                {"street": "NS", "green_s": 29, "left_turns": "permitted"},
-                {"street": "EW", "green_s": 27, "left_turns": "permitted"},
+                {
+                    "name": "Northbound",
+                    "green_s": 29,
+                    "left_turns": "permitted",
+                    "movements": [["201", "-203"]],
+                },
+                {
+                    "name": "Eastbound",
+                    "green_s": 27,
+                    "left_turns": "permitted",
+                    "movements": [["202", "-204"]],
+                },
             ],
             "min_green_s": 7,
             "max_cycle_s": 240,
         },
+        "phases": [
+            {"name": "Northbound", "movements": [["201", "-203"]]},
+            {"name": "Eastbound", "movements": [["202", "-204"]]},
+        ],
         "validation": {"status": "no_data", "level": "turn", "pct_under_5": 0.0,
                        "pairs": []},
         "cache_hits": 42,
@@ -407,7 +421,8 @@ def test_optimize_default_periods_skip_the_no_data_ones(
     assert [plan["period_id"] for plan in result["periods"]] == ["am_peak"]
     plan = result["periods"][0]
     assert plan["kind"] == "enforcer"
-    assert "Phase 1: Hold North-South traffic 29 seconds" in plan["text"]
+    assert "Phase 1: Hold Northbound 29 seconds (all turns allowed)" in plan["text"]
+    assert "Phase 2: Hold Eastbound 27 seconds (all turns allowed)" in plan["text"]
     assert plan["objective"] == "min w1*avg_delay + w2*avg_queue - w3*throughput"
     assert [entry["id"] for entry in result["skipped_periods"]] == [
         "midday",
