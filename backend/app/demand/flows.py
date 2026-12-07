@@ -12,12 +12,19 @@ every vehicle on the exact counted approach -> turn -> exit path instead of
 letting SUMO route it wherever the shortest path goes. SUMO then spreads
 ``number`` vehicles evenly over the flow interval, so the simulated volume
 reproduces the counted volume.
+
+Task 2.4 adds :func:`build_period_flows`: the same writer, fed with one
+*aggregated* row per movement and averaged over the bins a time-of-day period
+actually covers, so a run simulates the period's average rate over a capped
+warm-up + evaluation window instead of a single count bin.
 """
 
 import csv
 from pathlib import Path
 from xml.etree import ElementTree
 
+from app.demand.csv_parse import CountsRow
+from app.demand.store import period_for_bin
 from app.sim.network import junction_approaches, turn_pairs
 
 # Unit conversions, not model parameters: these convert the CSV's
@@ -147,3 +154,134 @@ def build_flows(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     ElementTree.ElementTree(root).write(out_path, encoding="utf-8", xml_declaration=True)
     return out_path
+
+
+def build_period_flows(
+    net,
+    junction_id: str,
+    rows: list[CountsRow],
+    period: tuple,
+    warmup_s: int,
+    eval_s: int,
+    out_path: Path,
+    approach_map: dict[str, str] = {},
+) -> Path:
+    """Write one period's average-rate flows to `out_path`; return the path.
+
+    Task 2.4. `rows` are validated full-format :class:`CountsRow` objects, either
+    uploaded directly (``full``) or produced by the Task 2.3 expansion — this
+    function cannot tell the difference, and must not: real and expanded demand
+    are handled identically.
+
+    `period` is one ``config.PERIODS`` entry, ``(id, label, start, end)``. A row
+    belongs to the period when :func:`app.demand.store.period_for_bin` says so
+    (Task 2.2's >50 % rule), so rows of other periods are ignored here.
+
+    Rate base: ``covered_seconds`` is the **union** duration of the bins actually
+    assigned to the period — not the nominal window, and not the sum over rows
+    (two approaches counted over the same hour cover one hour, not two). That is
+    the honest average the counts support: a period covered by 07:00-08:00 only
+    is averaged over 60 minutes even though its nominal window is two hours.
+    ``night`` is the two pieces ``[22:00, 24:00)`` and ``[00:00, 06:00)``, so its
+    bins simply do not overlap and their durations add up.
+
+    Per ``(approach, turn, vehicle_class)`` group::
+
+        rate   = sum(counts) * 3600 / covered_seconds        [veh/h]
+        number = round(rate * (warmup_s + eval_s) / 3600)    [vehicles]
+
+    and every flow spans ``begin=0 .. end=warmup_s + eval_s``: the same average
+    rate runs through the warm-up as through the measured slice, so the network
+    is loaded (and warmed up) with the period's own demand. Metrics are later
+    filtered to ``depart >= warmup_s``, which is why the warm-up itself is not
+    scored.
+
+    `approach_map` maps the CSV's approach labels onto the network's approach
+    labels (the reviewable mapping step of AGENTS.md §7) and is applied before
+    the label lookup, for real and expanded rows alike.
+
+    The XML writer is Phase 1's :func:`build_flows` — not a copy of it. Each
+    aggregated group becomes one synthetic naive row whose own window is
+    ``(0, covered_seconds)`` with ``count`` = the group's total, so
+    ``build_flows`` computes exactly ``total * 3600 / covered_seconds`` as the
+    rate and ``round(rate * (end - begin) / 3600)`` as ``number``. That keeps one
+    implementation of the rate arithmetic and of the approach/turn geometry
+    checks.
+    """
+    period_id = period[0]
+    assigned = [
+        row
+        for row in rows
+        if period_for_bin(row.time_start_s, row.time_end_s) == period_id
+    ]
+    if not assigned:
+        # Refuse rather than write an empty routes file: a silent zero-demand run
+        # would report perfect conditions for a period nobody counted (AGENTS §7).
+        raise FlowBuildError(
+            f"no counts rows belong to period {period_id!r} ({period[1]} "
+            f"{period[2]}-{period[3]}); provide counts for this period — it is not "
+            "invented here"
+        )
+
+    # A mislabelled row must fail with the mapping hint, not with the generic
+    # "unknown approach" from build_flows (which cannot know about approach_map).
+    valid_labels = [approach.label for approach in junction_approaches(net, junction_id)]
+    totals: dict[tuple[str, str, str], int] = {}
+    for row in assigned:
+        if row.approach is None or row.turn is None:
+            raise FlowBuildError(
+                f"counts row for {row.time_start_s}-{row.time_end_s} s has no "
+                f"approach ({row.approach!r}) or turn ({row.turn!r}); expand simple "
+                "counts (Task 2.3) before building period flows"
+            )
+        label = approach_map.get(row.approach, row.approach)
+        if label not in valid_labels:
+            raise FlowBuildError(
+                f"unknown approach {label!r} after applying the approach mapping "
+                f"(CSV label {row.approach!r}); valid approaches at junction "
+                f"{junction_id!r} are: {', '.join(valid_labels)}. Map the CSV's "
+                "approach labels to these in the approach mapping step and retry"
+            )
+        key = (label, row.turn, row.vehicle_class)
+        totals[key] = totals.get(key, 0) + row.count
+
+    covered_seconds = _covered_seconds(assigned)
+    # Synthetic naive-format rows: one per movement, over the period's actual
+    # coverage, carrying the group total. build_flows then does the rate math.
+    aggregated = [
+        {
+            "approach": approach,
+            "turn": turn,
+            "vehicle_class": class_id,
+            "time_start": 0,
+            "time_end": covered_seconds,
+            "count": total,
+        }
+        for (approach, turn, class_id), total in sorted(totals.items())
+    ]
+    return build_flows(
+        net,
+        junction_id,
+        aggregated,
+        out_path,
+        begin_s=0,
+        end_s=warmup_s + eval_s,
+    )
+
+
+def _covered_seconds(rows: list[CountsRow]) -> int:
+    """Union duration of the distinct time bins in `rows`, in seconds.
+
+    Duplicate windows (the same hour counted per approach) count once — the
+    coverage of the period is wall-clock time, not row count. Overlapping or
+    adjacent windows are merged for the same reason. Bins cannot cross midnight
+    (the parser caps ``time_end`` at ``24:00``), so the ``night`` period's two
+    pieces are simply two separate bins.
+    """
+    merged: list[list[int]] = []
+    for start, end in sorted({(row.time_start_s, row.time_end_s) for row in rows}):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return sum(end - start for start, end in merged)
