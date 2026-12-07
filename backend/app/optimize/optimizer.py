@@ -103,6 +103,7 @@ def optimize_period(
     demand_format: str = "full",
     assumptions: list = [],
     fixed_cycle_s: int | None = None,
+    progress_cb=None,
 ) -> dict:
     """Optimize one ``config.PERIODS`` entry; return the result dict.
 
@@ -115,6 +116,12 @@ def optimize_period(
 
     `runner` follows the Task 2.10 contract (``None`` = run SUMO), so tests can
     inject canned metrics. `cache` is the Task 2.11 run cache (``None`` = off).
+
+    `progress_cb`, when given, is called after each candidate evaluation as
+    ``progress_cb(done, total, step)`` (e.g. ``(15, 41, "evaluating candidate
+    15/41")``) so a long job can report where it is (Task 3.7). The default
+    ``None`` keeps every existing caller — the CLI and the Phase-2 tests —
+    exactly as it was.
 
     Returns either ``{"status": "no_data" | "saturated", "message", …}`` or a
     complete result with ``before``, ``after``, ``plan``, ``candidates_top10``,
@@ -215,7 +222,7 @@ def optimize_period(
     candidate_workdir = workdir / "candidates"
 
     evaluations = []
-    for candidate in candidates:
+    for index, candidate in enumerate(candidates, start=1):
         scenario = candidate_scenario(
             candidate_net, plain_prefix, junction_id, candidate, candidate_workdir
         )
@@ -237,6 +244,12 @@ def optimize_period(
                 ),
             )
         )
+        if progress_cb is not None:
+            progress_cb(
+                index,
+                len(candidates),
+                f"evaluating candidate {index}/{len(candidates)}",
+            )
 
     best_plan, after = min(evaluations, key=lambda entry: entry[1]["score_mean"])
 

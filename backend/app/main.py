@@ -11,6 +11,7 @@ Run from the repo root::
 
 import logging
 import os
+from contextlib import asynccontextmanager
 from functools import lru_cache
 
 from fastapi import FastAPI, Request
@@ -23,8 +24,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app import config as cfg
 from app.api import demand as demand_api
 from app.api import edits as edits_api
+from app.api import jobs as jobs_api
 from app.api import network as network_api
 from app.api import projects as projects_api
+from app.jobs import runner as job_runner
 from app.models.errors import (
     CODE_INTERNAL,
     CODE_NOT_FOUND,
@@ -92,10 +95,27 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 # deployment (docs/api.md, AGENTS §11). No cookies: allow_credentials stays off.
 CORS_ORIGIN = os.environ.get("API_CORS_ORIGIN", "*").strip() or "*"
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the job pool and close it on shutdown (Phase 3 Task 3.7).
+
+    `job_runner.startup()` also marks jobs a previous process left ``running`` as
+    failed ("interrupted by restart"), which is the contract's restart rule and
+    what keeps a project from being blocked by a thread that no longer exists.
+    """
+    job_runner.startup()
+    try:
+        yield
+    finally:
+        job_runner.shutdown()
+
+
 app = FastAPI(
     title="ANDAR Simulator API",
     version="0.1.0",
     description="Traffic simulation and scheme recommender for city intersections.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -142,9 +162,11 @@ def health() -> HealthResponse:
     )
 
 
-# Routers (jobs, results) are added by later phase-3 tasks with
-# `app.include_router(<module>.router)` — no path prefix.
+# Routers are added with `app.include_router(<module>.router)` — no path prefix,
+# so every route is exactly the path in docs/api.md.
 app.include_router(projects_api.router)
 app.include_router(network_api.router)
 app.include_router(edits_api.router)
 app.include_router(demand_api.router)
+# Jobs (simulate/optimize/polling); Task 3.8 adds the results/plans router.
+app.include_router(jobs_api.router)
