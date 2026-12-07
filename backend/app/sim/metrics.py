@@ -224,6 +224,7 @@ def summarize(
     end_s: float,
     *,
     kept_edges: set[str] | None = None,
+    approach_names: dict[str, str] | None = None,
 ) -> dict:
     """Combine the four outputs into the per-approach metrics dict.
 
@@ -248,6 +249,11 @@ def summarize(
     given, only those approaches are reported and averaged, so an arm a human
     excluded has no metric at all (not even a measured zero that would dilute
     the averages). ``None`` reports every approach, unchanged.
+
+    `approach_names` maps an edge id to the token the human curated it under
+    (``curation.arm_token_map``). When given, that token keys the per-approach
+    dicts and the movement attribution, so metrics line up with demand rows and
+    GEH observed counts; ``None`` keeps the compass-label/edge-id behaviour.
     """
     if eval_s <= 0:
         raise ValueError(f"eval_s must be positive, got {eval_s!r}")
@@ -265,8 +271,13 @@ def summarize(
         approaches = [
             approach for approach in approaches if approach.edge_id in kept_edges
         ]
+    names = approach_names or {}
     label_by_edge = {
-        approach.edge_id: (approach.label or approach.edge_id)
+        approach.edge_id: (
+            names.get(approach.edge_id)
+            or approach.label
+            or approach.edge_id
+        )
         for approach in approaches
     }
 
@@ -293,14 +304,15 @@ def summarize(
     # movement counts once per vehicle, not once per movement.
     avg_delay_per_approach: dict[str, float] = {}
     for approach in approaches:
+        label = label_by_edge[approach.edge_id]
         values = [
             time_loss
-            for (label, _turn), movement_values in by_movement.items()
-            if label == approach.label
+            for (movement_label, _turn), movement_values in by_movement.items()
+            if movement_label == label
             for time_loss in movement_values
         ]
         if values:
-            avg_delay_per_approach[approach.label] = _mean(values)
+            avg_delay_per_approach[label] = _mean(values)
 
     queue = parse_queue(
         out_paths["queue"], warmup_s, config.EFFECTIVE_VEHICLE_LENGTH_M
@@ -309,7 +321,7 @@ def summarize(
     peak_per_approach: list[float] = []
     for approach in approaches:
         entry = queue.get(approach.edge_id, {"mean": 0.0, "max": 0.0})
-        queue_per_approach[approach.label] = entry["mean"]
+        queue_per_approach[label_by_edge[approach.edge_id]] = entry["mean"]
         peak_per_approach.append(entry["max"])
 
     stats = parse_stats(out_paths["stats"])

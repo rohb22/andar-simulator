@@ -19,6 +19,8 @@ from app.sim.build_net import PLAIN_SUFFIXES, build_from_osm, rebuild_from_plain
 from app.sim.curation import (
     EdgeCuration,
     Intersection,
+    arm_token_map,
+    arm_tokens,
     arm_warnings,
     arms,
     default_intersection,
@@ -246,6 +248,35 @@ def test_diagonal_arm_warns_only_while_it_is_unnamed(
         edges={**document.edges, "201": EdgeCuration(role="excluded")},
     )
     assert arm_warnings(arms(excluded_document, net)) == []
+
+
+# --- Token map ---------------------------------------------------------------
+
+
+def test_arm_token_map_keys_entering_and_exiting_edges(
+    diagonal_arm_net: Path,
+) -> None:
+    """The metric key map is the demand token map, extended to the exits."""
+    net = load_net(diagonal_arm_net)
+    document = default_intersection(net, center_junctions=JUNCTION_ID)
+    named = replace(
+        document,
+        edges={
+            **document.edges,
+            "201": EdgeCuration(name="Soldiers Road", role="entering"),
+        },
+    )
+
+    tokens = arm_token_map(net, named)
+    entering = [arm for arm in arms(named, net) if arm.role == "entering"]
+    # Entering tokens are byte-for-byte the demand tokens (same rule/source).
+    assert {edge_id: tokens[edge_id] for edge_id in arm_tokens(entering)} == (
+        arm_tokens(entering)
+    )
+    assert tokens["201"] == "Soldiers Road"
+    # Every kept exiting edge is covered too, and no token is ambiguous.
+    assert {"-201", "-202", "-203", "-204"} <= set(tokens)
+    assert len(set(tokens.values())) == len(tokens)
 
 
 # --- Validation -------------------------------------------------------------

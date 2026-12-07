@@ -29,6 +29,8 @@ counts are halved before comparison; the fake simulated counts are exactly that
 half, so every pair has GEH 0 and the report is ``matches``.
 """
 
+import shutil
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -41,7 +43,7 @@ from app.optimize.optimizer import optimize_period
 from app.optimize.phases import Phase, phases_path, save_phases
 from app.optimize.tls import junction_type, set_junction_type
 from app.plans.generate import plans_payload
-from app.sim.build_net import build_from_osm
+from app.sim.build_net import PLAIN_SUFFIXES, build_from_osm
 from app.sim.curation import (
     EdgeCuration,
     Intersection,
@@ -553,3 +555,126 @@ def test_uncurated_project_keeps_the_default_junction_phases(
         "Southbound",
         "Westbound",
     ]
+
+
+# --- Curated arm names are the canonical metric keys ------------------------
+
+
+class _NameKeyedRunner:
+    """Canned metrics keyed by curated tokens: the shape the real runner emits."""
+
+    def __init__(self, sim_pairs: dict, delay_by_approach: dict):
+        self.sim_pairs = dict(sim_pairs)
+        self.delay_by_approach = dict(delay_by_approach)
+
+    def __call__(
+        self, net_path, routes_path, additional_paths, out_dir, seed, end_s
+    ) -> dict:
+        return {
+            "avg_delay_s": 12.0,
+            "avg_delay_per_approach": dict(self.delay_by_approach),
+            "avg_queue_veh": 1.0,
+            "queue_per_approach": dict(self.delay_by_approach),
+            "throughput_vph": 500.0,
+            "max_queue_veh": 2.0,
+            "inserted": 300,
+            "completed": 250,
+            "teleports": 0,
+            "collisions": 0,
+            "sim_pairs": dict(self.sim_pairs),
+        }
+
+
+def test_metrics_and_geh_are_keyed_by_curated_arm_names(
+    tmp_path: Path, diagonal_arm_net: Path
+) -> None:
+    """Regression: a named diagonal arm must not split observed from simulated.
+
+    Reproduces the live failure on a curation-named junction: observed counts
+    (curated tokens ``northbound/southbound/...``) were compared with simulated
+    pairs keyed by raw edge ids (``-358358371#2``/...), so every pair read
+    ``(0 vs observed)`` and the report said ``does_not_match, 0%``; the same
+    seam left ``avg_delay_per_approach`` empty/edge-keyed. The optimizer must
+    pass the curation's token map into the metrics path, making the curated
+    names the canonical keys on BOTH sides.
+    """
+    # A project tree the optimizer can work in: the diagonal net plus the plain
+    # files the enforcer variant is rebuilt from.
+    plain_prefix = tmp_path / "plain" / "base"
+    net_path = tmp_path / "net" / "net.net.xml"
+    net_path.parent.mkdir(parents=True)
+    net_path.write_bytes(diagonal_arm_net.read_bytes())
+    plain_prefix.parent.mkdir(parents=True)
+    source_dir = diagonal_arm_net.parent / "diagonal"
+    for suffix in PLAIN_SUFFIXES:
+        source = source_dir / f"diagonal.{suffix}.xml"
+        if source.is_file():
+            shutil.copy2(source, plain_prefix.parent / f"base.{suffix}.xml")
+
+    net = load_net(net_path)
+    names = {
+        "201": "northbound",
+        "202": "eastbound",
+        "203": "southbound",
+        "204": "westbound",
+    }
+    document = default_intersection(net, center_junctions=JUNCTION_ID)
+    curated = replace(
+        document,
+        edges={
+            edge_id: EdgeCuration(
+                name=names.get(edge_id, entry.name), role=entry.role
+            )
+            for edge_id, entry in document.edges.items()
+        },
+    )
+    save_intersection(intersection_path(tmp_path), curated)
+
+    # Observed demand in the curated tokens, exactly as an upload stores it.
+    rows = [
+        CountsRow(
+            None,
+            names[movement.from_edge_id],
+            movement.turn,
+            _AM_WINDOW[0],
+            _AM_WINDOW[1],
+            "car",
+            100,
+        )
+        for movement in curated_movements(curated, net)
+    ]
+    # eval_s / covered_seconds = 1800 / 3600 = 0.5, so 100 observed -> 50 sim.
+    sim_pairs = {(row.approach, row.turn): 50 for row in rows}
+    delay = {token: 12.0 for token in names.values()}
+    runner = _NameKeyedRunner(sim_pairs, delay)
+
+    result = optimize_period(
+        net_path,
+        plain_prefix,
+        JUNCTION_ID,
+        rows,
+        AM_PERIOD,
+        config,
+        None,
+        runner=runner,
+    )
+
+    assert result["status"] == "complete", result
+    curated_tokens = set(names.values())
+
+    # 1. GEH pairs are keyed by the curated names on both sides, and the two
+    #    sides are the same token (observed 100 scaled to 50 == simulated 50).
+    pairs = result["validation"]["pairs"]
+    assert {pair["approach"] for pair in pairs} == curated_tokens
+    assert result["validation"]["status"] == "matches"
+    for pair in pairs:
+        assert pair["observed"] == pair["simulated"] == 50, pair
+
+    # 2. The per-approach metrics use the same names, not edge ids.
+    for side in ("before", "after"):
+        metrics = result[side]["metrics_mean"]
+        assert set(metrics["avg_delay_per_approach"]) == curated_tokens
+        assert set(metrics["queue_per_approach"]) == curated_tokens
+        assert not any(
+            key in names for key in metrics["avg_delay_per_approach"]
+        ), metrics["avg_delay_per_approach"]

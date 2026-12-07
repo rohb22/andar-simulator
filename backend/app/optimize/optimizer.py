@@ -94,6 +94,7 @@ from app.optimize.webster import (
     webster_phases,
 )
 from app.sim.curation import (
+    arm_token_map,
     arm_tokens,
     arms as curated_arms,
     intersection_path,
@@ -202,6 +203,9 @@ def optimize_period(
     approach_edges = {tokens[arm.edge_id]: arm.edge_id for arm in arm_list}
     kept = kept_edges(document, net)
     kept_edge_ids = set(kept.entering) | set(kept.exiting)
+    # The canonical metric keys: every kept arm's curated token (entering and
+    # exiting), so per-approach metrics and GEH speak the same names as demand.
+    approach_names = arm_token_map(net, document)
 
     # 2. Build the period's flows exactly once; every scenario shares them. The
     #    curated movements/edges mean an excluded arm never receives a flow.
@@ -235,6 +239,7 @@ def optimize_period(
         weights,
         cache,
         kept_edge_ids=kept_edge_ids,
+        approach_names=approach_names,
     )
 
     # 4. The phase plan in force (stored net/phases.json, else the per-approach
@@ -304,6 +309,7 @@ def optimize_period(
                     weights,
                     cache,
                     kept_edge_ids=kept_edge_ids,
+                    approach_names=approach_names,
                 ),
             )
         )
@@ -509,6 +515,7 @@ def _evaluate(
     weights,
     cache,
     kept_edge_ids=None,
+    approach_names=None,
 ) -> dict:
     """`evaluate_across_seeds` with this project's window, keyed on the run net.
 
@@ -517,7 +524,8 @@ def _evaluate(
     networks can never share one cache entry (AGENTS.md §11).
 
     `kept_edge_ids` are the curated intersection's edges: the real runner then
-    reports no metric for an excluded arm (Task C.3).
+    reports no metric for an excluded arm (Task C.3). `approach_names` keys those
+    metrics and the GEH pairs by the curated arm tokens.
     """
     return evaluate_across_seeds(
         runner,
@@ -532,6 +540,7 @@ def _evaluate(
         weights=weights,
         cache=cache,
         kept_edges=kept_edge_ids,
+        approach_names=approach_names,
     )
 
 

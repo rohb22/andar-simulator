@@ -78,6 +78,7 @@ from app.optimize.optimizer import (
 from app.optimize.baseline import before_scenario
 from app.plans.generate import OBJECTIVE_TEXT, plans_payload
 from app.sim.curation import (
+    arm_token_map,
     intersection_path,
     load_or_default,
     movements as curated_movements,
@@ -455,6 +456,12 @@ def _build_simulate_fn(
             project, net
         )
         period = _period_tuple(period_id)
+        # Metrics and GEH are keyed by the same curated arm tokens the demand
+        # rows carry, never by raw edge ids (curation is the canonical naming).
+        document = load_or_default(
+            intersection_path(project_dir), net, center_junctions=junction_id
+        )
+        approach_names = arm_token_map(net, document)
 
         # `runs/simulate/<period>`: overwritten by a repeat request, so scratch
         # output never accumulates inside the project (AGENTS.md §11).
@@ -496,6 +503,7 @@ def _build_simulate_fn(
                         junction_id,
                         weights,
                         cache=cache,
+                        approach_names=approach_names,
                     )
                 )
                 progress(

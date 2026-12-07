@@ -121,6 +121,7 @@ def sim_runner(
     eval_s: float = config.EVAL_S,
     junction_id: str | None = None,
     kept_edges: set[str] | None = None,
+    approach_names: dict[str, str] | None = None,
 ) -> dict:
     """The real runner: SUMO run (Task 1.7) + metrics (Task 1.8).
 
@@ -132,6 +133,9 @@ def sim_runner(
     `kept_edges` is the curated intersection's edge set (Task C.3): per-approach
     metrics and movement counts then cover only those edges, so an excluded arm
     is never reported as a zero. ``None`` keeps the whole-junction behaviour.
+    `approach_names` (``curation.arm_token_map``) keys both the metrics and the
+    simulated movement counts by the curated arm token; ``None`` keeps the
+    compass-label/edge-id behaviour.
     """
     if junction_id is None:
         raise ValueError(
@@ -154,6 +158,7 @@ def sim_runner(
         eval_s,
         end_s,
         kept_edges=kept_edges,
+        approach_names=approach_names,
     )
     metrics[_SIM_PAIRS] = _movement_counts(
         output.paths["vehroute"],
@@ -161,6 +166,7 @@ def sim_runner(
         net_path,
         junction_id,
         kept_edges=kept_edges,
+        approach_names=approach_names,
     )
     return metrics
 
@@ -171,6 +177,7 @@ def _movement_counts(
     net_path,
     junction_id: str,
     kept_edges: set[str] | None = None,
+    approach_names: dict[str, str] | None = None,
 ) -> dict:
     """Completed vehicles per ``(approach label, turn)`` in the evaluation window.
 
@@ -181,14 +188,21 @@ def _movement_counts(
     curated arm that a human named is still attributed; Task C.2). A pair the
     junction does not offer is skipped: it cannot be a movement of this
     intersection. With `kept_edges`, a movement touching an excluded edge is
-    skipped too (Task C.3).
+    skipped too (Task C.3). `approach_names` replaces the label with the curated
+    arm token, so the pair keys match the uploaded demand rows and would be the
+    same keys the observed side of GEH uses.
     """
     net = load_net(net_path)
     approaches, _warnings = junction_approaches_tolerant(
         net, junction_id, fallback_to_edge_id=True
     )
+    names = approach_names or {}
     label_by_edge = {
-        approach.edge_id: (approach.label or approach.edge_id)
+        approach.edge_id: (
+            names.get(approach.edge_id)
+            or approach.label
+            or approach.edge_id
+        )
         for approach in approaches
     }
     by_edges = {
@@ -235,6 +249,7 @@ def evaluate_plan(
     weights: dict,
     cache=None,
     kept_edges: set[str] | None = None,
+    approach_names: dict[str, str] | None = None,
 ) -> dict:
     """Simulate `scenario` once on `seed` and score it.
 
@@ -246,12 +261,14 @@ def evaluate_plan(
     what per-approach attribution needs; `scenario.net_path` is what actually
     runs (a candidate scenario may run a rebuilt enforcer variant).
     `kept_edges` scopes the real runner's metrics to the curated arms (Task C.3).
+    `approach_names` keys those metrics by the curated arm token (``None`` keeps
+    compass labels / edge ids).
 
     `runner=None` uses `sim_runner` with this call's `warmup_s`, `eval_s`,
-    `junction_id` and `kept_edges`. The cache key covers the files, seed and end
-    time only — as the Task 2.11 interface specifies — so all evaluations of one
-    project must share the same warm-up/evaluation window (the `config`
-    defaults).
+    `junction_id`, `kept_edges` and `approach_names`. The cache key covers the
+    files, seed and end time only — as the Task 2.11 interface specifies — so
+    all evaluations of one project must share the same warm-up/evaluation window
+    (the `config` defaults).
     """
     if runner is None:
         runner = partial(
@@ -260,6 +277,7 @@ def evaluate_plan(
             eval_s=eval_s,
             junction_id=junction_id,
             kept_edges=kept_edges,
+            approach_names=approach_names,
         )
 
     key = None
@@ -457,6 +475,7 @@ def evaluate_across_seeds(
     weights: dict,
     cache=None,
     kept_edges: set[str] | None = None,
+    approach_names: dict[str, str] | None = None,
 ) -> dict:
     """Evaluate one scenario on every seed in `seeds`; report score mean ± std.
 
@@ -494,6 +513,7 @@ def evaluate_across_seeds(
             weights,
             cache=cache,
             kept_edges=kept_edges,
+            approach_names=approach_names,
         )
         for seed in seeds
     ]

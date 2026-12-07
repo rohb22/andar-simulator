@@ -353,6 +353,32 @@ def arms(document: Intersection, net) -> list[Arm]:
     return collected
 
 
+def arm_token_map(net, document: Intersection) -> dict[str, str]:
+    """Every **kept** arm's token, keyed by edge id (entering and exiting).
+
+    Entering tokens are exactly `arm_tokens` of the kept entering arms, so they
+    are the same tokens a demand row carries and the optimizer's PCU rates use.
+    Exiting arms follow the same rule (name, else compass label, else
+    ``edge:<id>``) but never take a token an entering arm already owns: a
+    collision falls back to the always-unique ``edge:<id>``. Metrics and GEH
+    therefore address an arm by the name the human stored, never by the raw
+    OSM edge id.
+    """
+    arm_list = arms(document, net)
+    tokens = arm_tokens([arm for arm in arm_list if arm.role == "entering"])
+    used = set(tokens.values())
+    for arm in arm_list:
+        if arm.role != "exiting":
+            continue
+        name = (arm.name or "").strip()
+        candidate = name or arm.from_label or f"edge:{arm.edge_id}"
+        if candidate in used:
+            candidate = f"edge:{arm.edge_id}"
+        tokens[arm.edge_id] = candidate
+        used.add(candidate)
+    return tokens
+
+
 def movements(document: Intersection, net) -> list[Movement]:
     """The real movements between kept entering and kept exiting edges only."""
     kept = kept_edges(document, net)

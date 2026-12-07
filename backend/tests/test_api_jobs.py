@@ -36,6 +36,7 @@ from app.optimize.optimizer import effective_junction_id, optimize_period
 from app.sim.build_net import PLAIN_SUFFIXES
 from app.sim.curation import (
     EdgeCuration,
+    arm_token_map,
     default_intersection,
     intersection_path,
     movements as curated_movements,
@@ -673,6 +674,29 @@ def test_optimize_job_accepts_a_curated_diagonal_arm(
     assert _movement_counts(out["vehroute"], 0, net_path, "1", kept_edges) == {
         ("201", "T"): 1
     }
+
+    # 4. The curated token map makes the curated name the canonical key on the
+    #    metrics side too (the other half of the observed/simulated seam).
+    named_document = replace(
+        document,
+        edges={**document.edges, "201": EdgeCuration(name="Junk Road", role="entering")},
+    )
+    names = arm_token_map(load_net(net_path), named_document)
+    named = summarize(
+        net_path,
+        "1",
+        out,
+        0,
+        600,
+        600,
+        kept_edges=kept_edges,
+        approach_names=names,
+    )
+    assert named["avg_delay_per_approach"] == {"Junk Road": 20.0}
+    assert set(named["queue_per_approach"]) == {"Junk Road", "E", "S", "W"}
+    assert _movement_counts(
+        out["vehroute"], 0, net_path, "1", kept_edges, approach_names=names
+    ) == {("Junk Road", "T"): 1}
 
 
 # --- Curation centre vs the project's legacy junction_id --------------------
