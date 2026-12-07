@@ -1,0 +1,59 @@
+Mock-data end-to-end test — "soldiers" (p_6a208a1f), 2026-12-07
+=====================================================================
+
+Curated intersection (user): centre 378702888; arms named northbound /
+southbound / soldiers (two-way); arm 1025030925#0 excluded.
+
+Mock counts (data/tmp/mock_soldiers.csv, approach = arm names):
+  AM 1400 veh | Midday 840 | PM 1800 | Night 220  (all periods complete)
+
+Upload: 200, format simple_approach, assumptions:
+  turn_split, turn_split_adjusted (per real missing movements), class_all_car
+
+DEFAULT CYCLE (job j_2f22457a, 89.6 s cold, 0 skips)
+  am_peak  cycle 45s | southbound 14s / northbound 11s / soldiers 8s
+           delay 2.68 -> 16.28 s | queue 0.00 -> 0.59 | vph 692 -> 686
+  midday   cycle 45s | southbound 14s / northbound 11s / soldiers 8s
+           delay 2.66 -> 16.20 s | queue 0.00 -> 0.34 | vph 412 -> 412
+  pm_peak  cycle 45s | southbound 13s / northbound 11s / soldiers 9s
+           delay 2.69 -> 16.97 s | queue 0.00 -> 0.83 | vph 900 -> 894
+  night    cycle 55s | southbound 14s / northbound 17s / soldiers 12s
+           delay 2.62 -> 12.74 s | queue 0.00 -> 0.06 | vph 104 -> 104
+  Validation: matches at approach level (100% GEH<5) on all periods.
+
+OPERATOR CYCLE 180 (job j_c3acea6d, 33.1 s, 12 cache hits)
+  am_peak  cycle 180s (operator) | southbound 48s / northbound 67s / soldiers 53s
+           delay 2.68 -> 29.26 s | queue 0.00 -> 1.54 | vph 692 -> 688
+  midday   cycle 180s (operator) | southbound 48s / northbound 67s / soldiers 53s
+           delay 2.66 -> 42.86 s | queue 0.00 -> 1.33 | vph 412 -> 402
+  pm_peak  cycle 180s (operator) | southbound 65s / northbound 57s / soldiers 46s
+           delay 2.69 -> 24.91 s | queue 0.00 -> 1.65 | vph 900 -> 890
+  night    cycle 180s (operator) | southbound 49s / northbound 68s / soldiers 51s
+           delay 2.62 -> 46.62 s | queue 0.00 -> 0.32 | vph 104 -> 104
+  Greens sum to 168 s + 3x4 s clearance = 180 s exactly (split by demand).
+  Validation: matches at approach level (100% GEH<5) on all periods.
+
+Plan text (AM, operator run):
+  Phase 1: Hold southbound 48 seconds (all turns allowed)
+  Phase 2: Hold northbound 67 seconds (all turns allowed)
+  Phase 3: Hold soldiers 53 seconds (all turns allowed)
+  Cycle: 180 seconds (operator-set — split by demand) + 4 seconds clearance
+
+Findings (honest, as reported by the tool):
+  - Single-approach phasing raises delay vs the unsignalized baseline at
+    this light demand (2.7 s -> ~16 s at Webster cycles; -> ~29 s at 180 s).
+    Throughput holds within 1-2%. That is the cost of one-approach-at-a-time.
+  - The plan verdict therefore reads "Review before field use" — correct.
+
+Bugs found by this test and fixed (each with a regression test):
+  1. Job path used the strict labeler on diagonal arms
+     (ValueError: bearing 297.0 ...) — fixed, tolerant labeling with
+     edge-id fallback (4f2447f).
+  2. Job used the project row's legacy junction_id instead of the curation
+     centre (PhaseValidationError at 8430330724) — curation centre wins
+     (61381ec).
+  3. GEH compared observed (arm names) vs simulated (edge ids) — zero
+     overlap, false does_not_match — curated arm names are now canonical
+     metric keys on both sides (18d3d73).
+
+Suites at close: backend 272 passed, frontend 134 passed.
