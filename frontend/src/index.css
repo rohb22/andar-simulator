@@ -2031,28 +2031,15 @@ body {
 
 .operational-plan-header h3 {
   margin: 0;
-  font-size: 1.6rem;
+  font-size: 1.75rem;
 }
 
-.decision-pill {
-  display: inline-flex;
-  width: fit-content;
-  min-height: 34px;
-  padding: 7px 12px;
-  align-items: center;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-
-.decision-pill.ready {
+.cycle-total {
+  padding: 9px 13px;
+  border-radius: 10px;
   background: #dbeafe;
   color: #1d4ed8;
-}
-
-.decision-pill.hold {
-  background: #fff0d7;
-  color: #8a5310;
+  font-size: 1rem;
 }
 
 .field-callout {
@@ -2105,10 +2092,14 @@ body {
 }
 
 .action-label {
-  color: #dc2626;
+  color: #2563eb;
   font-size: 0.74rem;
   font-weight: 900;
   letter-spacing: 0.11em;
+}
+
+.move-label {
+  color: #2563eb;
 }
 
 .step-action strong {
@@ -2128,31 +2119,79 @@ body {
   text-align: right;
 }
 
-.clearance-step {
-  background: #fffaf0;
+.rotation-stage {
+  overflow: hidden;
+  border: 1px solid #dbe3ee;
+  border-radius: 13px;
+  background: #f8fbff;
 }
 
-.clearance-step .step-number {
+.rotation-stage .enforcer-step {
+  border: 0;
+  border-radius: 0;
+}
+
+.clearance-row {
+  display: grid;
+  padding: 11px 18px 11px 72px;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: 10px 1fr auto;
+  border-top: 1px solid #f0d9aa;
+  background: #fffaf0;
+  color: #6d5224;
+  font-size: 0.9rem;
+}
+
+.clearance-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
   background: #d97706;
 }
 
-.clearance-step .action-label,
-.clearance-step .step-timer {
-  color: #a15c08;
+.rotation-repeat {
+  display: flex;
+  margin-top: 12px;
+  padding: 16px 18px;
+  align-items: center;
+  gap: 14px;
+  border: 2px solid #93b4f5;
+  border-radius: 13px;
+  background: #eff6ff;
 }
 
-.do-not-deploy {
-  padding: 2px 0;
+.repeat-icon {
+  color: #2563eb;
+  font-size: 2rem;
+  line-height: 1;
 }
 
-.do-not-deploy strong {
-  color: #27344a;
-  font-size: 1.05rem;
+.rotation-repeat div {
+  display: flex;
+  flex-direction: column;
 }
 
-.do-not-deploy p {
-  margin: 4px 0 0;
-  color: #617087;
+.rotation-repeat strong {
+  color: #1e3a8a;
+  font-size: 1.06rem;
+}
+
+.rotation-repeat span:last-child {
+  color: #52627a;
+}
+
+.plan-check {
+  margin: 14px 2px 0;
+  font-size: 0.9rem;
+}
+
+.plan-check.passed {
+  color: #1e40af;
+}
+
+.plan-check.review {
+  color: #765422;
 }
 
 .plan-summary,
@@ -2247,6 +2286,15 @@ body {
   .step-timer {
     grid-column: 2;
     text-align: left;
+  }
+
+  .clearance-row {
+    padding-left: 18px;
+    grid-template-columns: 10px 1fr;
+  }
+
+  .clearance-row > strong {
+    grid-column: 2;
   }
 
   .plan-summary,
