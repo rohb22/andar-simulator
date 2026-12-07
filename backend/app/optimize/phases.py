@@ -134,7 +134,8 @@ def _incoming_edges(node) -> list:
 
 
 def _approach_order_key(label: str | None, edge_id: str) -> tuple[int, str]:
-    return (LABEL_ORDER.get(label, len(LABEL_ORDER)) if label else len(LABEL_ORDER), edge_id)
+    rank = LABEL_ORDER[label] if label in LABEL_ORDER else len(LABEL_ORDER)
+    return (rank, edge_id)
 
 
 def _ordered_approaches(node) -> list[tuple[str, str | None]]:
@@ -356,11 +357,16 @@ def validate_phases(net, junction_id: str, phases: list[Phase] | tuple[Phase, ..
                     f"junction {junction_id!r}",
                     [f"valid movements: {_format_valid_movements(ordered)}"],
                 )
-            if movement in seen_movements:
+            previous = seen_movements.get(movement)
+            if previous == phase.id:
+                raise PhaseValidationError(
+                    f"movement {_format_movement(movement)} appears more than "
+                    f"once in phase {phase.id!r}"
+                )
+            if previous is not None:
                 raise PhaseValidationError(
                     f"movement {_format_movement(movement)} appears in more "
-                    f"than one phase ({seen_movements[movement]!r} and "
-                    f"{phase.id!r})"
+                    f"than one phase ({previous!r} and {phase.id!r})"
                 )
             seen_movements[movement] = phase.id
             if movement[0] != first_edge:
@@ -388,9 +394,8 @@ def valid_approach_keys(net, junction_id: str) -> list[str]:
     for _edge_id, label in approaches:
         if label is not None and label_counts[label] == 1 and label not in keys:
             keys.append(label)
-    keys.extend(f"{EDGE_KEY_PREFIX}{edge_id}" for edge_id in sorted(
-        edge_id for edge_id, _label in approaches
-    ))
+    edge_ids = sorted(edge_id for edge_id, _label in approaches)
+    keys.extend(f"{EDGE_KEY_PREFIX}{edge_id}" for edge_id in edge_ids)
     return keys
 
 
