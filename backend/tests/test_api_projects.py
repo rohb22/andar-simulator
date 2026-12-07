@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import db
 from app.api import projects as projects_api
 from app.main import app
 
@@ -373,3 +374,93 @@ def test_data_root_is_redirected_by_the_environment(data_dir: Path) -> None:
     assert projects_api.data_root() == data_dir
     assert projects_api._db_path() == data_dir / "app.db"
     assert projects_api._project_dir("p_00000000") == data_dir / "projects" / "p_00000000"
+
+
+# --- Delete -----------------------------------------------------------------
+
+
+def test_delete_removes_project_row_folder_and_jobs(data_dir: Path) -> None:
+    project = _create_from_fixture()["project"]
+    db_path = data_dir / "app.db"
+    job = db.insert_job(db_path, kind="simulate", project_id=project["id"])
+    db.update_job(job["id"], db_path, status="failed")
+
+    project_dir = data_dir / "projects" / project["id"]
+    assert project_dir.is_dir()
+    assert (project_dir / "net" / "net.net.xml").is_file()
+
+    response = client.delete(f"/projects/{project['id']}")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    # Gone from the API, the disk and both tables.
+    missing = client.get(f"/projects/{project['id']}")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "NOT_FOUND"
+    assert not project_dir.exists()
+    assert db.get_project(project["id"], db_path) is None
+    assert db.list_jobs(project["id"], db_path) == []
+    assert client.get("/projects").json() == {"projects": []}
+
+
+def test_delete_unknown_project_is_404_not_found(data_dir: Path) -> None:
+    response = client.delete("/projects/p_deadbeef")
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {
+            "code": "NOT_FOUND",
+            "message": "no project has the id 'p_deadbeef'",
+            "details": [],
+        }
+    }
+
+
+def test_delete_is_blocked_while_a_job_is_queued_or_running(data_dir: Path) -> None:
+    project = _create_from_fixture()["project"]
+    db_path = data_dir / "app.db"
+    job = db.insert_job(db_path, kind="optimize", project_id=project["id"])
+    project_dir = data_dir / "projects" / project["id"]
+
+    # Freshly inserted rows are `queued`: that already blocks the delete.
+    queued = client.delete(f"/projects/{project['id']}")
+    assert queued.status_code == 409
+    assert queued.json()["error"]["code"] == "JOB_RUNNING"
+    assert job["id"] in queued.json()["error"]["message"]
+
+    db.update_job(job["id"], db_path, status="running", progress=40)
+    blocked = client.delete(f"/projects/{project['id']}")
+    assert blocked.status_code == 409
+    body = blocked.json()["error"]
+    assert body["code"] == "JOB_RUNNING"
+    assert job["id"] in body["message"]
+    assert "wait for it to finish" in body["message"]
+    assert body["details"] == [f"active job: {job['id']} (optimize, running)"]
+
+    # Nothing was deleted while the job was active.
+    assert client.get(f"/projects/{project['id']}").status_code == 200
+    assert project_dir.is_dir()
+    assert db.get_job(job["id"], db_path)["status"] == "running"
+
+    # Once the job has failed, the project is deletable.
+    db.update_job(job["id"], db_path, status="failed")
+    deleted = client.delete(f"/projects/{project['id']}")
+    assert deleted.status_code == 204
+    assert not project_dir.exists()
+    assert db.get_project(project["id"], db_path) is None
+    assert db.get_job(job["id"], db_path) is None
+
+
+def test_delete_keeps_the_shared_run_cache(data_dir: Path) -> None:
+    # The cache is shared and content-hashed, so deleting a project leaves it
+    # alone (docs/api.md, DELETE /projects/{id}).
+    cache = data_dir / "cache.db"
+    cache_bytes = b"SQLite format 3\x00 dummy cache standing in for the real one"
+    cache.write_bytes(cache_bytes)
+
+    project = _create_from_fixture()["project"]
+    response = client.delete(f"/projects/{project['id']}")
+
+    assert response.status_code == 204
+    assert cache.is_file()
+    assert cache.read_bytes() == cache_bytes

@@ -1,7 +1,8 @@
-"""Project endpoints: create, list, detail and target-junction selection.
+"""Project endpoints: create, list, detail, target-junction selection and delete.
 
 Task 3.3, implementing the `POST /projects`, `POST /projects/{id}/junction`,
-`GET /projects` and `GET /projects/{id}` sections of `docs/api.md` exactly.
+`GET /projects`, `GET /projects/{id}` and `DELETE /projects/{id}` sections of
+`docs/api.md` exactly.
 
 Data layout (AGENTS.md §4). Everything a project owns lives under one folder::
 
@@ -27,11 +28,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
@@ -53,6 +55,11 @@ DATA_DIR_ENV = "ANDAR_DATA_DIR"
 # endpoint group, so later routers import them from here if they need the same.
 CODE_NOT_FOUND = "NOT_FOUND"
 CODE_SUMO_FAILED = "SUMO_FAILED"
+CODE_JOB_RUNNING = "JOB_RUNNING"
+
+# Job statuses that mean work is still in flight for the project, so deleting
+# its folder underneath them would break the run (docs/api.md, DELETE).
+ACTIVE_JOB_STATUSES = ("queued", "running")
 
 # Names of the files a project owns, relative to its folder.
 RAW_OSM_REL = Path("osm") / "raw.osm.xml"
@@ -524,3 +531,56 @@ def get_project(project_id: str):
     if project is None:
         return _not_found(project_id)
     return ProjectResponse.model_validate({"project": project})
+
+
+@router.delete("/projects/{project_id}", status_code=204, tags=["projects"])
+async def delete_project(project_id: str):
+    """Delete one project for good: its folder, its jobs rows and its row.
+
+    Order matters, and it is deliberate: the guard runs first, then the folder,
+    then the database rows. If ``rmtree`` fails (a locked file on Windows, a
+    permission problem) the exception propagates and the rows survive, so the
+    caller never sees a 204 for a project that is still half on disk.
+
+    A ``queued`` or ``running`` job blocks the delete with ``409 JOB_RUNNING``:
+    the runner is writing into that same folder, so removing it mid-run would
+    turn a failing job into a corrupted one. Let the job finish or fail, then
+    delete (docs/api.md).
+
+    The content-hash run cache (``<data_root>/cache.db``) is NOT touched. It is
+    shared by every project and keyed by the hash of (network, demand, signal
+    plan, seed), so its rows stay correct after a project is gone — they are
+    merely unreachable — and dropping them would throw away results other
+    projects' runs still reuse for free (AGENTS.md §11).
+    """
+    project = db.get_project(project_id, _db_path())
+    if project is None:
+        raise HTTPException(404, f"no project has the id {project_id!r}")
+
+    active = [
+        job
+        for job in db.list_jobs(project_id, _db_path())
+        if job["status"] in ACTIVE_JOB_STATUSES
+    ]
+    if active:
+        job = active[0]
+        return error_response(
+            409,
+            CODE_JOB_RUNNING,
+            f"job {job['id']} is still {job['status']} for this project; "
+            "wait for it to finish (or let it fail) before deleting",
+            [f"active job: {job['id']} ({job['kind']}, {job['status']})"],
+        )
+
+    project_dir = _project_dir(project_id)
+    if project_dir.exists():
+        # Blocking filesystem work; kept off the event loop like the build does.
+        await run_in_threadpool(shutil.rmtree, project_dir)
+
+    db.delete_jobs_for_project(project_id, _db_path())
+    if not db.delete_project(project_id, _db_path()):
+        # The row vanished between the read above and this write (only another
+        # delete can do that). Report it honestly instead of a 204.
+        raise HTTPException(404, f"no project has the id {project_id!r}")
+
+    return Response(status_code=204)

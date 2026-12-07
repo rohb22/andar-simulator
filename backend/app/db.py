@@ -243,6 +243,20 @@ def update_project(project_id: str, db_path=None, **fields) -> dict | None:
     return get_project(project_id, db_path)
 
 
+def delete_project(project_id: str, db_path=None) -> bool:
+    """Delete one project row; ``True`` when a row was actually removed.
+
+    Only the row: the project's folder and its jobs rows are the caller's to
+    remove, because the API layer owns the files and wants the guard order
+    (folder, then rows) to stay visible in ``DELETE /projects/{id}``.
+    """
+    with connect(db_path) as connection:
+        cursor = connection.execute(
+            "DELETE FROM projects WHERE id = ?", (project_id,)
+        )
+        return cursor.rowcount > 0
+
+
 # -- jobs ------------------------------------------------------------------
 
 
@@ -297,6 +311,20 @@ def list_jobs(project_id: str | None = None, db_path=None) -> list[dict]:
                 (project_id,),
             ).fetchall()
     return [dict(row) for row in rows]
+
+
+def delete_jobs_for_project(project_id: str, db_path=None) -> int:
+    """Delete every jobs row of one project; return how many were removed.
+
+    Called by ``DELETE /projects/{id}`` after the folder is gone, so no job row
+    outlives the project it describes (a stale row would also block a future
+    project that happened to reuse the id).
+    """
+    with connect(db_path) as connection:
+        cursor = connection.execute(
+            "DELETE FROM jobs WHERE project_id = ?", (project_id,)
+        )
+        return cursor.rowcount
 
 
 def update_job(job_id: str, db_path=None, **fields) -> dict | None:
