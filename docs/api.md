@@ -288,24 +288,26 @@ human modelling decision, never guessed.
 `200` → `{"ops": [EditOp], "network_version": int}`
 
 ### GET /projects/{id}/phases
-The intersection's phase plan: one phase per approach, in order.
+The intersection's phase plan: one phase per kept entering arm, in order.
 
 `200` → `{"phases": [{"id": "p1", "name": "Northbound",
   "movements": [["201", "-203"], ["201", "-204"], ...]}, ...],
   "source": "stored" | "default", "unassigned": [["from","to"], ...],
   "warnings": []}`
 
-With no stored plan, `source: "default"` returns one phase per incoming edge
-that has at least one real movement, ordered N, E, S, W then by edge id;
-`name` is the approach label when unambiguous else `"Arm <edge-id>"` (the
-human renames it in the editor). The optimizer can run before anyone edits.
+With no stored plan, `source: "default"` returns one phase per kept entering
+arm that has at least one real movement, ordered by the curation's `phase_order`
+then N, E, S, W then edge id. `name` is the arm's curated name, else its compass
+label when unambiguous, else `"Arm <edge-id>"` (docs/api.md intersection
+section; the human renames it in the curation canvas). The optimizer can run
+before anyone edits.
 
 ### POST /projects/{id}/phases
 Body `{"phases": [{"id", "name", "movements"}]}` — the FULL list (same
-semantics as edits). Rules: every movement must exist at the target junction;
-**all movements in a phase must share one `from_edge`** ("a phase serves one
-approach"); a movement appears in at most one phase; a phase may not be
-empty; movements may deliberately be left unassigned (reported, never green).
+semantics as edits). Rules: every movement must exist at the curated centre
+junction(s); **all movements in a phase must share one `from_edge`** ("a phase
+serves one approach"); a movement appears in at most one phase; a phase may not
+be empty; movements may deliberately be left unassigned (reported, never green).
 
 `200` → the stored list + `warnings` (e.g. an approach with no movements).
 `400 VALIDATION` on unknown movement ids (listing valid ones) or a

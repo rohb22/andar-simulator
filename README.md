@@ -10,6 +10,13 @@ enforcers can follow. Every result it produces is a **simulated estimate**: it
 is what the model predicts for the counts you uploaded, not a measurement of
 the real intersection.
 
+Step 1 is a curation canvas: click the junction dot(s) that make up the
+intersection (several dots for a long or merged node), name each street arm, and
+exclude service roads, driveways or store entrances. Those names and roles drive
+the derived phases, the demand approach keys and every plan — see
+[`docs/api.md`](docs/api.md) and N9 in
+[`docs/assumptions.md`](docs/assumptions.md).
+
 Working on the code? Read [`AGENTS.md`](AGENTS.md) first — it fixes the scope,
 build order and definition of done. Phases 1–4 are complete: headless SUMO
 core, demand validation + optimization + plan generation, the full FastAPI

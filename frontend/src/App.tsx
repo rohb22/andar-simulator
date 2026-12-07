@@ -66,7 +66,7 @@ function formatCreatedAt(createdAt: string): string {
   return Number.isNaN(date.getTime()) ? createdAt : date.toLocaleString()
 }
 
-// --- Project page: header, junction candidates, tab shells -------------------
+// --- Project page: header, starting junction, tab shells --------------------
 
 function ProjectPage() {
   const { id } = useParams()
@@ -181,11 +181,13 @@ function ProjectPage() {
 
       {showCandidates && candidates.length > 0 ? (
         <section className="card attention-card">
-          <span className="eyebrow">Check before continuing</span>
-          <h2>Is this the right intersection?</h2>
+          <span className="eyebrow">Starting point</span>
+          <h2>We picked a starting junction</h2>
           <p>
-            We selected the most likely crossing. Choose a different one now if
-            needed. Changing it later will remove traffic counts already added.
+            Step 1 is where you click the dot(s) that make up the intersection
+            and name the streets. Start from this node if it matches the real
+            crossing, or ignore it and click the right dots on the map.
+            Changing the starting junction removes traffic counts already added.
           </p>
           <ul className="candidate-list">
             {candidates.map((candidate) => {
@@ -213,7 +215,7 @@ function ProjectPage() {
                     >
                       {switching === candidate.id
                         ? 'Switching…'
-                        : 'Use this junction'}
+                        : 'Start from this node'}
                     </button>
                   )}
                 </li>

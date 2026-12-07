@@ -1,6 +1,6 @@
 {
   "source": "sample data (synthetic) — for demonstration only",
-  "generated_at": "2026-12-07T08:42:19+00:00",
+  "generated_at": "2026-12-07T10:02:34+00:00",
   "plans": [
     {
       "period_id": "am_peak",
@@ -268,7 +268,7 @@
         "w2": 1.0,
         "w3": 0.05
       },
-      "generated_at": "2026-12-07T08:42:19+00:00"
+      "generated_at": "2026-12-07T10:02:34+00:00"
     },
     {
       "period_id": "midday",
@@ -536,7 +536,7 @@
         "w2": 1.0,
         "w3": 0.05
       },
-      "generated_at": "2026-12-07T08:42:19+00:00"
+      "generated_at": "2026-12-07T10:02:34+00:00"
     },
     {
       "period_id": "pm_peak",
@@ -804,7 +804,7 @@
         "w2": 1.0,
         "w3": 0.05
       },
-      "generated_at": "2026-12-07T08:42:19+00:00"
+      "generated_at": "2026-12-07T10:02:34+00:00"
     },
     {
       "period_id": "night",
@@ -1072,7 +1072,7 @@
         "w2": 1.0,
         "w3": 0.05
       },
-      "generated_at": "2026-12-07T08:42:19+00:00"
+      "generated_at": "2026-12-07T10:02:34+00:00"
     }
   ],
   "note": "simulated estimates — validate with field observations"

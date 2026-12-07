@@ -1,7 +1,8 @@
 /**
  * Create one intersection project: draw a bbox on the map (backend fetches OSM
  * via Overpass) or upload an `.osm`/`.osm.xml` file. On 201 the app navigates
- * to `/p/:id?tab=network` and shows the returned junction candidates there.
+ * to `/p/:id?tab=network` and passes the create response (project + starting
+ * junction choices) to the project page.
  *
  * Errors are rendered verbatim (`error.message` + each `details` line). The
  * client-side 0.5 km² guard is UX only — the backend re-checks it.
