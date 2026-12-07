@@ -1,7 +1,8 @@
 """Traffic-light program writer and enforcer variant network (Task 2.8).
 
-The optimizer produces a two-phase `TimingPlan` (Task 2.6). To *simulate* that
-plan this module has to do one of two things:
+The optimizer produces a `TimingPlan` whose phases are single-approach greens
+(addendum Task P.2/P.3). To *simulate* that plan this module has to do one of
+two things:
 
 * **Signalized junction:** add the planned split as a program in an `.add.xml`.
   `write_program_additional` writes a `<tlLogic>` with a **fresh** program id
@@ -16,49 +17,57 @@ plan this module has to do one of two things:
   the plan's fresh program on top of it. This is how ANDAR's human-executable
   enforcer plans are checked in microsimulation (AGENTS.md §9).
 
-Phase grouping is geometric, never guessed from edge names: each controlled
-link's `from` edge gets a compass label from `app.sim.network.junction_approaches`
-(Phase 1, Task 1.5), and N/S links form the NS phase while E/W links form the EW
-phase. The two-phase shape itself is what Task 2.6 produces.
+Phase grouping is the stored plan, never guessed from edge names or geometry.
+Every phase serves exactly one approach (`docs/assumptions.md` C1), so
+`write_program_additional` builds one green phase per `plan.phases[i]`: a
+controlled link is green (`G`) if and only if its `(from_edge, to_edge)`
+movement belongs to that phase, and every other link is red (`r`). One
+approach green at a time means its turns cannot meet an opposing green
+movement, so **all** of the phase's links — left turns included — get priority
+`G`. There is no permissive `g`: PH field drivers do not reliably yield, so the
+plan must never depend on yielding (AGENTS.md §9, `docs/assumptions.md` C1).
+
+After each green phase the writer emits that phase's yellow (`y` on the same
+links, `r` elsewhere) and an all-red (`r` everywhere), in the declared order.
+Controlled links that belong to no phase stay red in every phase and are
+reported in the returned warnings — reported, never fatal.
+
+The single-approach invariant is asserted at write time through the P.1
+validator (`app.optimize.phases.validate_phases`): a phase grouping movements
+from two approaches would turn two approaches green together, which is exactly
+the unsafe case this design forbids, so a violation raises plainly. That is a
+programming error (a malformed plan), not user input.
+
+A plan whose phases declare no movements (the legacy two-phase `TimingPlan`
+from `webster_two_phase`) greens nothing: its links are all reported as having
+no phase. Addendum Task P.4 wires the optimizer to the stored single-approach
+plan; until then such a plan produces an all-red program, which the warning
+makes visible.
 
 Assumptions worth stating (recorded in `docs/assumptions.md` by the task that
 owns them):
 
-* Left turns are served in their own street's green but are **permissive**
-  (lowercase ``g``): they must yield to the opposing through movement, which
-  has ``G``. Through/right movements get ``G``. This matches assumption C1
-  ("permissive lefts") and is what keeps a left turn from colliding with the
-  opposing through at the junction. A protected left would need its own phase,
-  which the two-phase plan (Task 2.6) does not have.
-* Phase order is always NS green, NS yellow, all-red, EW green, EW yellow,
-  all-red, i.e. the plan is a fixed two-phase cycle, one interchange per street.
+* Phase order is the plan's declared order, one interchange per phase: green,
+  yellow, all-red, then the next phase.
 * Clearance times come from the plan itself (`TimingPlan.yellow_s` /
   `TimingPlan.all_red_s`, which Task 2.6 filled from `app.config`), so a plan
   and the program written from it can never drift apart.
 """
 
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree
 
+from app.optimize.phases import Phase, validate_phases
 from app.sim.build_net import PLAIN_SUFFIXES, rebuild_from_plain
-from app.sim.network import junction_approaches, load_net, turn_pairs
-
-# The two street groups, keyed by the compass labels of the sides traffic comes
-# from (same grouping as `app.optimize.webster.NS_APPROACHES`). Geometry, not a
-# tunable parameter, so it stays here.
-NS_LABELS = ("N", "S")
-EW_LABELS = ("E", "W")
+from app.sim.network import load_net
 
 # Program id of every plan written into an additional file. Deliberately fresh
 # (never the net's own program id): SUMO 1.26 refuses an additional-file program
 # that reuses an existing `(id, programID)` pair ("Another logic with id '1' and
 # programID '0' exists"), and it activates the last program loaded.
 PLAN_PROGRAM_ID = "andar_plan"
-
-# Movements that may go with priority inside a green phase; a left turn gets the
-# permissive `g` instead (assumption C1 — permissive lefts).
-_PRIORITY_TURNS = ("T", "R")
 
 # Junction types that carry no signal program; converting to them must remove
 # any traffic-light logic for that junction (Task 2.8 step 4).
@@ -108,7 +117,8 @@ def read_tls_meta(net_path, junction_id: str) -> dict:
       `<connection ... tl="ID" linkIndex="N">` at this junction;
     * ``link_to_edges`` — ``{link_index: to_edge_id}`` for the same links. The
       from edge alone cannot say whether a link is a left, through or right
-      movement; joining BOTH ends with `app.sim.network.turn_pairs` does.
+      movement; pairing BOTH ends yields the ``(from_edge, to_edge)`` movement
+      the plan lists.
 
     A junction without a program is not an error here (callers inspect it before
     deciding whether to convert); `write_program_additional` is what refuses to
@@ -159,31 +169,17 @@ def read_tls_meta(net_path, junction_id: str) -> dict:
     }
 
 
-def _street_of_label(label: str) -> str:
-    """Map a compass approach label to ``"NS"`` or ``"EW"``.
+@dataclass(frozen=True)
+class WrittenProgram:
+    """A written program: its path plus the non-fatal warnings.
 
-    `junction_approaches` may disambiguate duplicate labels as ``"N[edge]"``,
-    so only the leading compass letter matters.
+    ``warnings`` reports things the plan must be honest about without failing
+    the write — today, controlled links that no phase ever greens. Callers that
+    only need the file use ``.path``.
     """
-    if label[:1] in NS_LABELS:
-        return "NS"
-    if label[:1] in EW_LABELS:
-        return "EW"
-    raise ValueError(
-        f"approach label {label!r} is not N/E/S/W — only a four-arm intersection "
-        "can be split into NS and EW phases (a diagonal arm needs a human decision)"
-    )
 
-
-def _green_for(plan, street: str) -> int:
-    """Return the plan's green seconds for a street, with a plain error if absent."""
-    for phase in plan.phases:
-        if phase.street == street:
-            return int(phase.green_s)
-    raise ValueError(
-        f"plan has no {street} green phase (found {[p.street for p in plan.phases]!r}); "
-        "the TLS writer needs a two-phase NS/EW plan"
-    )
+    path: Path
+    warnings: tuple[str, ...] = ()
 
 
 def _seconds(value) -> str:
@@ -192,27 +188,57 @@ def _seconds(value) -> str:
     return str(int(number)) if number.is_integer() else str(number)
 
 
-def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path:
-    """Write the plan as a 6-phase `<tlLogic>` in a SUMO additional file.
+def _phase_models(plan) -> list[Phase]:
+    """Adapt the plan's timing phases to the P.1 `Phase` shape.
+
+    A `TimingPhase` carries the name and the movements but no id (Webster only
+    knows the split), so ids are positional here. The writer reads
+    `phase.name` / `phase.movements` only — never a street grouping.
+    """
+    return [
+        Phase(
+            id=f"p{index + 1}",
+            name=str(phase.name),
+            movements=tuple(tuple(movement) for movement in phase.movements),
+        )
+        for index, phase in enumerate(plan.phases)
+    ]
+
+
+def _uncovered_warning(count: int) -> str:
+    """Plain warning for controlled movements that no phase serves."""
+    noun = "movement" if count == 1 else "movements"
+    verb = "has" if count == 1 else "have"
+    pronoun = "it never gets green" if count == 1 else "they never get green"
+    return f"{count} {noun} {verb} no phase — {pronoun}"
+
+
+def write_program_additional(
+    net_path, junction_id: str, plan, out_path
+) -> WrittenProgram:
+    """Write the plan as one green/yellow/all-red group per phase.
 
     The program id is the fresh `PLAN_PROGRAM_ID`, never the net's own: SUMO
     1.26 refuses a second logic with the same `(id, programID)` pair
     ("Another logic with id … exists") and activates the last program loaded, so
     the plan takes effect with no switching (Task 2.8, corrected in Task 2.13).
 
-    Phase order (Task 2.8): NS green, NS yellow, all-red, EW green, EW yellow,
-    all-red, with durations ``[g_NS, yellow, all_red, g_EW, yellow, all_red]``.
-    In a green phase every controlled link whose approach is on that street is
-    active: ``"G"`` for its through/right movements and ``"g"`` for its left
-    turns (permissive — they yield to the opposing through, assumption C1).
-    Every other link is ``"r"``; a yellow phase uses ``"y"`` for the street that
-    is ending. All-red is ``"r"`` everywhere.
+    One green phase per `plan.phases[i]`, in declared order (addendum Task
+    P.3): a controlled link is ``"G"`` if and only if its
+    ``(from_edge, to_edge)`` movement belongs to that phase, every other link is
+    ``"r"``. A phase serves one approach, so there is no opposing green and all
+    of its turns (lefts included) take priority ``"G"`` — no permissive ``g``
+    (`docs/assumptions.md` C1). Each green is followed by that phase's ``"y"``
+    (same links, ``"r"`` elsewhere) and an all-red (``"r"`` everywhere), with
+    the plan's own clearance times.
 
-    Raises a plain `ValueError` when the junction has no traffic-light program
-    (convert it with `set_junction_type` / `enforcer_net` first), when the
-    program's link indices are not a contiguous ``0..n-1`` range, when a
-    controlled link is not one of the junction's L/T/R movements, or when the
-    plan's phases do not cover both streets.
+    The single-approach rule is asserted with the P.1 validator
+    (`validate_phases`) — a phase mixing two approaches would green both at
+    once, which is a programming error and raises plainly.
+
+    Returns a `WrittenProgram`; its ``warnings`` names controlled movements that
+    belong to no phase (they stay red and never get green) — reported, never
+    fatal.
     """
     net_path = Path(net_path)
     meta = read_tls_meta(net_path, junction_id)
@@ -238,72 +264,44 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
             f"not the contiguous range 0..{link_count - 1}"
         )
 
-    net = load_net(net_path)
-    labels_by_edge = {
-        approach.edge_id: approach.label
-        for approach in junction_approaches(net, junction_id)
-    }
-    # Turn classification is geometric and keyed on BOTH ends of the connection:
-    # one approach has a left, a through and a right link, so the from edge alone
-    # cannot identify them.
-    turns = {
-        (pair.from_edge_id, pair.to_edge_id): pair.turn
-        for pair in turn_pairs(net, junction_id)
-    }
-    street_by_index = {}
-    turn_by_index = {}
-    for link_index, from_edge in link_edges.items():
-        label = labels_by_edge.get(from_edge)
-        if label is None:
-            raise ValueError(
-                f"controlled link {link_index} starts on edge {from_edge!r}, "
-                "which is not an approach of the junction"
-            )
-        street_by_index[link_index] = _street_of_label(label)
-
-        to_edge = link_to_edges[link_index]
-        turn = turns.get((from_edge, to_edge))
-        if turn is None:
-            raise ValueError(
-                f"controlled link {link_index} ({from_edge!r} -> {to_edge!r}) "
-                "is not one of the junction's L/T/R movements — the network "
-                "does not describe this connection as a movement"
-            )
-        turn_by_index[link_index] = turn
-
-    def state(street: str | None, active: str) -> str:
-        """`active` on links of `street` (all links when street is None)."""
-        return "".join(
-            active if street is None or street_by_index[i] == street else "r"
-            for i in range(link_count)
+    phases = _phase_models(plan)
+    if not phases:
+        raise ValueError(
+            f"the plan for junction {junction_id!r} has no phases — "
+            "there is nothing to write"
         )
 
-    def green(street: str) -> str:
-        """`G` for the street's through/right links, `g` for its left turns."""
+    net = load_net(net_path)
+    # A phase that declares no movement greens nothing, so it cannot violate
+    # the single-approach rule; its links are reported by the warning below
+    # (this is the legacy two-phase plan until Task P.4 wires the stored one).
+    declared = [phase for phase in phases if phase.movements]
+    if declared:
+        validate_phases(net, junction_id, declared)
 
-        def link_state(index: int) -> str:
-            if street_by_index[index] != street:
-                return "r"
-            return "G" if turn_by_index[index] in _PRIORITY_TURNS else "g"
-
-        return "".join(link_state(index) for index in range(link_count))
-
-    durations = [
-        _green_for(plan, "NS"),
-        plan.yellow_s,
-        plan.all_red_s,
-        _green_for(plan, "EW"),
-        plan.yellow_s,
-        plan.all_red_s,
+    # The movement a controlled link serves, keyed by BOTH ends: one approach
+    # has a left, a through and a right link, so the from edge alone cannot say
+    # which is which.
+    link_movements = [
+        (link_edges[index], link_to_edges[index]) for index in range(link_count)
     ]
-    states = [
-        green("NS"),
-        state("NS", "y"),
-        state(None, "r"),
-        green("EW"),
-        state("EW", "y"),
-        state(None, "r"),
-    ]
+    movements_by_phase = [set(phase.movements) for phase in phases]
+    covered = set().union(*movements_by_phase)
+
+    def state(active_movements: set, active: str) -> str:
+        """`active` on links serving the phase's movements, `r` elsewhere."""
+        return "".join(
+            active if movement in active_movements else "r"
+            for movement in link_movements
+        )
+
+    states: list[str] = []
+    durations: list[float] = []
+    for timing_phase, movements in zip(plan.phases, movements_by_phase):
+        states.append(state(movements, "G"))
+        states.append(state(movements, "y"))
+        states.append("r" * link_count)
+        durations.extend([timing_phase.green_s, plan.yellow_s, plan.all_red_s])
 
     for phase_state in states:
         if len(phase_state) != link_count:
@@ -313,6 +311,11 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
                 f"state {phase_state!r} has length {len(phase_state)}, expected "
                 f"{link_count} controlled links"
             )
+
+    warnings: list[str] = []
+    uncovered = {movement for movement in link_movements if movement not in covered}
+    if uncovered:
+        warnings.append(_uncovered_warning(len(uncovered)))
 
     additional = ElementTree.Element("additional")
     # The `id` is required by SUMO's additional-file schema; it is the tlLogic id
@@ -339,7 +342,7 @@ def write_program_additional(net_path, junction_id: str, plan, out_path) -> Path
     ElementTree.ElementTree(additional).write(
         out_path, encoding="utf-8", xml_declaration=True
     )
-    return out_path
+    return WrittenProgram(path=out_path, warnings=tuple(warnings))
 
 
 def _remove_tls_entries(plain_prefix: Path, junction_id: str) -> None:
