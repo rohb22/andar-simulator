@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom'
 
 import { ApiError, listProjects } from '../api/client'
 import type { Project } from '../api/types'
+import ConfirmDelete from '../components/ConfirmDelete'
 import ErrorNote from '../components/ErrorNote'
 
 function createdLabel(createdAt: string): string {
@@ -19,6 +20,8 @@ function createdLabel(createdAt: string): string {
 export default function ProjectList() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [error, setError] = useState<unknown>(null)
+  // Bumped after a delete so the effect below re-reads the list (A.2).
+  const [reloadToken, setReloadToken] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -34,7 +37,7 @@ export default function ProjectList() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadToken])
 
   const backendUnreachable = error instanceof ApiError && error.code === 'NETWORK'
 
@@ -95,6 +98,14 @@ export default function ProjectList() {
                   </>
                 ) : null}
               </p>
+              <div className="card-actions">
+                <ConfirmDelete
+                  projectId={project.id}
+                  projectName={project.name}
+                  label="Delete"
+                  onDeleted={() => setReloadToken((token) => token + 1)}
+                />
+              </div>
             </li>
           ))}
         </ul>

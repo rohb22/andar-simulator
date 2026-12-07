@@ -331,6 +331,15 @@ export function getProject(projectId: string): Promise<ProjectResponse> {
   return get<ProjectResponse>(projectPath(projectId))
 }
 
+/**
+ * DELETE /projects/{id} — removes the project row, its jobs and its folder.
+ * `204` has no body, so this resolves `void`. A project with a queued/running
+ * job is refused with `409 JOB_RUNNING` (render that message verbatim).
+ */
+export async function deleteProject(projectId: string): Promise<void> {
+  await call<null>(projectPath(projectId), { method: 'DELETE' })
+}
+
 /** POST /projects/{id}/junction — clears stored demand when it changes. */
 export function switchJunction(
   projectId: string,

@@ -24,12 +24,14 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useParams,
   useSearchParams,
 } from 'react-router-dom'
 
 import { getProject, switchJunction } from './api/client'
 import type { JunctionCandidate, Project } from './api/types'
+import ConfirmDelete from './components/ConfirmDelete'
 import ErrorNote from './components/ErrorNote'
 import { DemoProvider, useDemoMode } from './demo/DemoProvider'
 import { READ_ONLY_BANNER } from './lib/demoMode'
@@ -71,6 +73,7 @@ function ProjectPage() {
   const { id } = useParams()
   const projectId = id ?? ''
   const location = useLocation()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
   // Capture the create response once: tab clicks must not lose the candidate
@@ -155,6 +158,17 @@ function ProjectPage() {
       ) : (
         <p className="muted">Loading project…</p>
       )}
+
+      {project !== null ? (
+        <div className="page-actions">
+          <ConfirmDelete
+            projectId={project.id}
+            projectName={project.name}
+            label="Delete project"
+            onDeleted={() => navigate('/')}
+          />
+        </div>
+      ) : null}
 
       {loadError !== null ? (
         <ErrorNote error={loadError} title="Could not load the project" />

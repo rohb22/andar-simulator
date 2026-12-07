@@ -149,6 +149,37 @@ button:disabled {
   color: inherit;
 }
 
+/* Deleting a project is irreversible: red action, then an inline confirm
+   (docs/tasks/addendum-delete-project.md A.2). */
+.button-danger {
+  border-color: #b42318;
+  color: #b42318;
+}
+
+.confirm-delete {
+  border: 1px solid #b42318;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 8px 0 0;
+}
+
+.confirm-delete p {
+  margin: 0 0 10px;
+}
+
+.confirm-delete-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.card-actions {
+  margin-top: 10px;
+}
+
+.page-actions {
+  margin: 0 0 16px;
+}
+
 .error-note {
   border: 1px solid #b42318;
   border-radius: 8px;
@@ -795,6 +826,15 @@ fieldset.field {
 
   .error-note strong {
     color: #ff9b93;
+  }
+
+  .button-danger {
+    border-color: #ff9b93;
+    color: #ff9b93;
+  }
+
+  .confirm-delete {
+    border-color: #ff9b93;
   }
 
   .warning {
