@@ -645,6 +645,144 @@ fieldset.field {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
+/* --- Run & results (Task 4.6) ---------------------------------------------- */
+
+.period-choice-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.period-choice {
+  padding: 8px 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.period-choice:first-child {
+  border-top: 0;
+}
+
+.period-choice.active {
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.period-choice-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.period-choice-reason {
+  margin: 4px 0 0 24px;
+  font-size: 14px;
+}
+
+.run-controls {
+  margin: 16px 0;
+  padding-top: 12px;
+  border-top: 1px solid rgba(128, 128, 128, 0.3);
+}
+
+.cycle-field input[type='number'] {
+  max-width: 160px;
+}
+
+.run-progress {
+  margin: 12px 0;
+}
+
+.run-progress p {
+  margin: 4px 0;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 14px;
+}
+
+.run-step {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 14px;
+}
+
+.results {
+  margin-top: 16px;
+}
+
+/* The AGENTS.md §9/§10 reminder, above every result, never dismissible. */
+.simulated-banner {
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: #9a6700;
+  background: rgba(154, 103, 0, 0.1);
+}
+
+.result-section {
+  margin: 16px 0;
+}
+
+.result-section h3,
+.result-section h4 {
+  margin: 0 0 6px;
+}
+
+.result-section h4 {
+  font-size: 15px;
+}
+
+.result-period {
+  padding: 14px 16px;
+}
+
+.result-period h3 {
+  font-size: 18px;
+  margin: 0;
+}
+
+.chart-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  margin: 8px 0;
+}
+
+.chart-block {
+  margin: 0;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.chart-block figcaption {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.chart-legend {
+  font-size: 13px;
+  margin: 4px 0 0;
+}
+
+.skipped-list {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.chip-mismatch {
+  color: #b42318;
+  background: rgba(180, 35, 24, 0.12);
+}
+
+.chip-grey {
+  color: #6b7280;
+  background: rgba(107, 114, 128, 0.14);
+}
+
 @media (prefers-color-scheme: dark) {
   a,
   .link-button {
@@ -672,8 +810,17 @@ fieldset.field {
   }
 
   .chip-no-data,
-  .assumed-tag {
+  .assumed-tag,
+  .simulated-banner {
     color: #e3b341;
+  }
+
+  .chip-mismatch {
+    color: #ff9b93;
+  }
+
+  .chip-grey {
+    color: #9ca3af;
   }
 
   .error-table {

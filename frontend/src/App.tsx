@@ -30,6 +30,7 @@ import DemandPage from './pages/DemandPage'
 import NetworkPage from './pages/NetworkPage'
 import ProjectCreate from './pages/ProjectCreate'
 import ProjectList from './pages/ProjectList'
+import RunPage from './pages/RunPage'
 
 const TABS = [
   { id: 'network', label: 'Network' },
@@ -72,17 +73,6 @@ function TabPlaceholder({
       <p className="muted">Placeholder — arrives in {task}.</p>
       {children}
     </section>
-  )
-}
-
-function RunTab() {
-  return (
-    <TabPlaceholder title="Run & results" task="Task 4.6">
-      <p>
-        Simulate/optimize controls, live job progress, before/after metrics with
-        seed variance, and the GEH validation badge will render here.
-      </p>
-    </TabPlaceholder>
   )
 }
 
@@ -271,7 +261,7 @@ function ProjectPage() {
         />
       ) : null}
       {activeTab === 'demand' ? <DemandPage projectId={projectId} /> : null}
-      {activeTab === 'run' ? <RunTab /> : null}
+      {activeTab === 'run' ? <RunPage projectId={projectId} /> : null}
       {activeTab === 'plans' ? <PlansTab /> : null}
     </section>
   )

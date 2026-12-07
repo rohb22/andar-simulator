@@ -1,0 +1,345 @@
+/**
+ * The Run & results tab (Task 4.6): choose a period from the stored demand,
+ * optionally fix the cycle, run the before-scenario simulation or the
+ * optimizer, watch the job's live `step`, and read the results.
+ *
+ * Two rules from AGENTS.md drive this page:
+ *
+ * * §7 — a `no_data` period is shown but never runnable: the optimizer does not
+ *   invent demand, so the selector disables it with the reason.
+ * * §9/§10 — every number is a simulated estimate, and validation is shown with
+ *   the level it was computed at. Those labels live in `ResultsView`.
+ *
+ * The optional cycle input is the ANDAR operator workflow: leave it blank and
+ * Webster chooses; type a number (e.g. 180) and the backend keeps that cycle
+ * and only splits it across phases by demand. It is sent per period via
+ * `period_cycles`, never clamped client-side — an out-of-bounds value must come
+ * back from the API as a verbatim `400` (AGENTS.md §14: no silent fallbacks).
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+
+import {
+  ApiError,
+  getDemand,
+  getJob,
+  optimize,
+  simulate,
+} from '../api/client'
+import type { DemandSummary, Job } from '../api/types'
+import ErrorNote from '../components/ErrorNote'
+import ResultsView from '../components/ResultsView'
+import { parseCycleInput, periodOptions } from '../lib/runView'
+
+interface RunPageProps {
+  projectId: string
+}
+
+/** Poll interval required by Task 4.6. */
+const POLL_MS = 2000
+
+export default function RunPage({ projectId }: RunPageProps) {
+  const [demand, setDemand] = useState<DemandSummary | null>(null)
+  const [demandLoaded, setDemandLoaded] = useState(false)
+  const [demandError, setDemandError] = useState<unknown>(null)
+
+  const [selected, setSelected] = useState<string>('')
+  const [cycleText, setCycleText] = useState('')
+
+  const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState<unknown>(null)
+  const [job, setJob] = useState<Job | null>(null)
+  const [pollError, setPollError] = useState<unknown>(null)
+
+  // Load the stored demand summary; it owns the period list and its statuses.
+  useEffect(() => {
+    if (projectId === '') return
+    let cancelled = false
+
+    setDemand(null)
+    setDemandLoaded(false)
+    setDemandError(null)
+    setSelected('')
+    setCycleText('')
+    setJob(null)
+    setStartError(null)
+    setPollError(null)
+
+    getDemand(projectId)
+      .then((body) => {
+        if (cancelled) return
+        const options = periodOptions(body.demand)
+        setDemand(body.demand)
+        setDemandLoaded(true)
+        setSelected(options.find((option) => option.selectable)?.id ?? '')
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return
+        setDemandLoaded(true)
+        setDemandError(cause)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
+
+  // Poll the job every 2 s until it is done or failed. `job.id`/`status` are
+  // the deps, so a step/progress update does not reset the timer.
+  useEffect(() => {
+    if (job === null) return
+    if (job.status !== 'queued' && job.status !== 'running') return
+    if (pollError !== null) return
+
+    const jobId = job.id
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      getJob(jobId)
+        .then((next) => {
+          if (!cancelled) setJob(next)
+        })
+        .catch((cause: unknown) => {
+          if (!cancelled) setPollError(cause)
+        })
+    }, POLL_MS)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [job?.id, job?.status, pollError])
+
+  const options = useMemo(() => periodOptions(demand), [demand])
+  const cycle = parseCycleInput(cycleText)
+  const running = job !== null && (job.status === 'queued' || job.status === 'running')
+  const busy = starting || running
+
+  const noDemand =
+    demandError instanceof ApiError && demandError.code === 'NOT_FOUND'
+
+  async function start(kind: 'simulate' | 'optimize') {
+    if (selected === '' || busy) return
+    if (kind === 'optimize' && cycle.error !== null) return
+
+    setStarting(true)
+    setStartError(null)
+    setPollError(null)
+    setJob(null)
+
+    try {
+      const created =
+        kind === 'simulate'
+          ? await simulate(projectId, { period_id: selected, scenario: 'before' })
+          : await optimize(projectId, {
+              periods: [selected],
+              ...(cycle.value === null
+                ? {}
+                : { period_cycles: { [selected]: cycle.value } }),
+            })
+      setJob(created)
+    } catch (cause) {
+      setStartError(cause)
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  return (
+    <section className="card tab-panel" role="tabpanel" aria-label="Run & results">
+      <div className="page-heading">
+        <h2>Run &amp; results</h2>
+        {job !== null ? <span className="status">job {job.id}</span> : null}
+      </div>
+
+      <p className="muted">
+        Pick a period with complete counts, optionally fix the cycle, then run
+        the before-scenario simulation or the optimizer. Progress streams from{' '}
+        <code>GET /jobs/&#123;id&#125;</code> every 2 s.
+      </p>
+
+      {!demandLoaded && demandError === null ? (
+        <p className="muted">Loading the stored demand…</p>
+      ) : null}
+
+      {noDemand ? (
+        <div className="note" role="status">
+          <p>
+            <strong>No demand is stored for this project.</strong> Upload counts
+            in the <strong>Demand</strong> tab first — the optimizer will not
+            invent demand.
+          </p>
+        </div>
+      ) : null}
+
+      {demandError !== null && !noDemand ? (
+        <ErrorNote error={demandError} title="Could not load the stored demand" />
+      ) : null}
+
+      {demandError === null && demandLoaded && demand === null ? (
+        <p className="muted">No demand summary was returned.</p>
+      ) : null}
+
+      {demand !== null ? (
+        <>
+          <section className="demand-section" aria-label="Period">
+            <h3>Period</h3>
+            {options.length === 0 ? (
+              <p className="muted">The stored demand lists no periods.</p>
+            ) : (
+              <ul className="period-choice-list">
+                {options.map((option) => (
+                  <li
+                    key={option.id}
+                    className={
+                      selected === option.id
+                        ? 'period-choice active'
+                        : 'period-choice'
+                    }
+                  >
+                    <label className="period-choice-label">
+                      <input
+                        type="radio"
+                        name="run-period"
+                        value={option.id}
+                        checked={selected === option.id}
+                        disabled={!option.selectable || busy}
+                        onChange={() => setSelected(option.id)}
+                      />
+                      <span>
+                        <strong>{option.label}</strong>{' '}
+                        <code>{option.window}</code>
+                      </span>
+                      <span className={option.chipClassName}>
+                        {option.chipText}
+                      </span>
+                      <span className="muted">
+                        {option.totalVehicles} vehicles
+                      </span>
+                    </label>
+                    {option.selectable ? null : (
+                      <p className="muted period-choice-reason">
+                        {option.reason}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="run-controls" aria-label="Run controls">
+            <div className="editor-field cycle-field">
+              <label htmlFor="run-cycle">
+                operator-set cycle — the tool splits it by demand, never changes
+                it
+              </label>
+              <input
+                id="run-cycle"
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                placeholder="blank = Webster chooses"
+                value={cycleText}
+                disabled={busy}
+                onChange={(event) => setCycleText(event.target.value)}
+              />
+              <p className="muted">
+                Optional, in seconds (e.g. 180). Blank lets Webster choose the
+                cycle from demand. Applies to <strong>Optimize</strong>; the
+                before-scenario run keeps the network&rsquo;s existing control.
+              </p>
+              {cycle.error !== null ? (
+                <p className="warning" role="alert">
+                  {cycle.error}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="submit-row">
+              <button
+                type="button"
+                onClick={() => void start('simulate')}
+                disabled={selected === '' || busy}
+              >
+                {starting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    Starting…
+                  </>
+                ) : (
+                  'Run before-scenario'
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void start('optimize')}
+                disabled={selected === '' || busy || cycle.error !== null}
+              >
+                Optimize
+              </button>
+              <span className="muted">
+                {selected === ''
+                  ? 'select a complete period'
+                  : `period ${selected}`}
+              </span>
+            </div>
+          </section>
+
+          <ErrorNote error={startError} title="Could not start the job" />
+          <ErrorNote error={pollError} title="Lost contact with the job" />
+
+          {running ? (
+            <section className="run-progress" aria-live="polite">
+              <p>
+                <span className="spinner" aria-hidden="true" />
+                <strong>{job.kind}</strong> job <code>{job.id}</code> —{' '}
+                {job.progress}%
+              </p>
+              <progress
+                className="progress-bar"
+                max={100}
+                value={job.progress}
+                aria-label="Job progress"
+              />
+              <p className="muted run-step">
+                {job.step ?? 'waiting for the first step…'}
+              </p>
+            </section>
+          ) : null}
+
+          {job !== null && job.status === 'failed' ? (
+            <div className="error-note" role="alert">
+              <p>
+                <strong>
+                  The {job.kind} job failed
+                  {job.error !== null ? ` [${job.error.error.code}]` : ''}
+                </strong>
+              </p>
+              {job.error !== null ? (
+                <>
+                  <p>{job.error.error.message}</p>
+                  {job.error.error.details.length > 0 ? (
+                    <ul>
+                      {job.error.error.details.map((line, index) => (
+                        <li key={`${index}:${line}`}>
+                          <code>{line}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
+              ) : (
+                <p>No error body was returned for this job.</p>
+              )}
+            </div>
+          ) : null}
+
+          {job !== null && job.status === 'done' && job.result !== null ? (
+            <ResultsView result={job.result} />
+          ) : null}
+        </>
+      ) : null}
+    </section>
+  )
+}
