@@ -77,7 +77,8 @@ class PeriodSummary(BaseModel):
     assumed_zero: list[str]                  # labeled "assumed" in UI
 
 class Assumption(BaseModel):                 # every inferred dimension, shown in the UI
-    kind: Literal["class_all_car", "class_mix", "turn_split", "approach_split", "counts_unit"]
+    kind: Literal["class_all_car", "class_mix", "turn_split", "approach_split",
+                  "counts_unit", "turn_split_adjusted"]
     detail: str                              # one human sentence
     editable: bool                           # true when the UI lets the user change it
     values: dict | None                      # e.g. {"T": 0.70, "R": 0.15, "L": 0.15}
@@ -266,9 +267,14 @@ Two CSV schemas are accepted (detected by header):
 For simple data, missing dimensions are filled by LABELED assumptions (turn
 split, class mix / all-cars, approach split) — reported in
 `demand.assumptions`, never silent (AGENTS §7 "If defaults are used, label
-them"). `time_end` may be `24:00`. Common header aliases (`vehicles`,
-`volume`, `cars`, `start`, …) resolve automatically and are reported in
-`demand.notes`; per-lane rows sharing an approach + exact window are summed.
+them"). At junctions where an assumed movement does not exist (a T-junction's
+stem has no through turn, for example) the split is restricted to the
+movements that DO exist, the missing share is redistributed proportionally,
+and the result is reported as `turn_split_adjusted` with per-approach values —
+totals are preserved exactly. `time_end` may be `24:00`. Common header aliases
+(`vehicles`, `volume`, `cars`, `start`, …) resolve automatically and are
+reported in `demand.notes`; per-lane rows sharing an approach + exact window
+are summed.
 
 `200` → `{"demand": DemandSummary}` — includes `format`, `assumptions`, and
 per-period status; `no_data` periods must be filled by the user: optimize
