@@ -1,0 +1,70 @@
+{
+  "source": "sample data (synthetic) — for demonstration only",
+  "demand": {
+    "valid": true,
+    "errors": [],
+    "intersection_id": null,
+    "format": "simple_approach",
+    "classes_present": [
+      "car"
+    ],
+    "periods": [
+      {
+        "id": "am_peak",
+        "label": "AM Peak",
+        "window": "07:00-09:00",
+        "status": "complete",
+        "total_vehicles": 1020,
+        "covered_minutes": 60,
+        "assumed_zero": []
+      },
+      {
+        "id": "midday",
+        "label": "Midday",
+        "window": "11:00-14:00",
+        "status": "no_data",
+        "total_vehicles": 0,
+        "covered_minutes": 0,
+        "assumed_zero": []
+      },
+      {
+        "id": "pm_peak",
+        "label": "PM Peak",
+        "window": "17:00-19:00",
+        "status": "complete",
+        "total_vehicles": 1220,
+        "covered_minutes": 60,
+        "assumed_zero": []
+      },
+      {
+        "id": "night",
+        "label": "Night",
+        "window": "22:00-06:00",
+        "status": "no_data",
+        "total_vehicles": 0,
+        "covered_minutes": 0,
+        "assumed_zero": []
+      }
+    ],
+    "assumptions": [
+      {
+        "kind": "turn_split",
+        "detail": "no turn breakdown in data — assumed split",
+        "editable": true,
+        "values": {
+          "T": 0.7,
+          "R": 0.15,
+          "L": 0.15
+        }
+      },
+      {
+        "kind": "class_all_car",
+        "detail": "no class breakdown in data — all counted vehicles simulated as 'car'",
+        "editable": false,
+        "values": null
+      }
+    ],
+    "notes": []
+  },
+  "approach_map": {}
+}

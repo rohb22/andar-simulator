@@ -1,0 +1,54 @@
+{
+  "source": "sample data (synthetic) — for demonstration only",
+  "demand": {
+    "valid": true,
+    "errors": [],
+    "intersection_id": "fixture-crossing",
+    "format": "full",
+    "classes_present": [
+      "car",
+      "motorcycle"
+    ],
+    "periods": [
+      {
+        "id": "am_peak",
+        "label": "AM Peak",
+        "window": "07:00-09:00",
+        "status": "complete",
+        "total_vehicles": 1680,
+        "covered_minutes": 120,
+        "assumed_zero": []
+      },
+      {
+        "id": "midday",
+        "label": "Midday",
+        "window": "11:00-14:00",
+        "status": "complete",
+        "total_vehicles": 1008,
+        "covered_minutes": 120,
+        "assumed_zero": []
+      },
+      {
+        "id": "pm_peak",
+        "label": "PM Peak",
+        "window": "17:00-19:00",
+        "status": "complete",
+        "total_vehicles": 2016,
+        "covered_minutes": 120,
+        "assumed_zero": []
+      },
+      {
+        "id": "night",
+        "label": "Night",
+        "window": "22:00-06:00",
+        "status": "complete",
+        "total_vehicles": 336,
+        "covered_minutes": 120,
+        "assumed_zero": []
+      }
+    ],
+    "assumptions": [],
+    "notes": []
+  },
+  "approach_map": {}
+}

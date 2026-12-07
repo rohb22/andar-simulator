@@ -1,0 +1,11 @@
+{
+  "source": "sample data (synthetic) — for demonstration only",
+  "project": {
+    "id": "p_f02815a9",
+    "name": "Crossing fixture — signalized variant",
+    "source": "osm_file",
+    "created_at": "2026-12-07T00:00:00+00:00",
+    "junction_id": "1",
+    "status": "demand_ready"
+  }
+}

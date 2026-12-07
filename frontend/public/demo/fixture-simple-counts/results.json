@@ -1,0 +1,362 @@
+{
+  "source": "sample data (synthetic) — for demonstration only",
+  "results": [
+    {
+      "id": "j_f419c815",
+      "kind": "optimize",
+      "created_at": "2026-12-07T06:23:37+00:00",
+      "periods": [
+        "am_peak",
+        "pm_peak"
+      ]
+    }
+  ],
+  "latest": {
+    "periods": [
+      {
+        "period_id": "am_peak",
+        "period_label": "AM Peak",
+        "window": "07:00-09:00",
+        "kind": "enforcer",
+        "plan": {
+          "cycle_s": 45,
+          "cycle_source": "webster",
+          "yellow_s": 3.0,
+          "all_red_s": 1.0,
+          "phases": [
+            {
+              "street": "NS",
+              "green_s": 19,
+              "left_turns": "permitted"
+            },
+            {
+              "street": "EW",
+              "green_s": 18,
+              "left_turns": "permitted"
+            }
+          ],
+          "min_green_s": 7,
+          "max_cycle_s": 240
+        },
+        "text": "Intersection: Crossing fixture — simple approach counts\nPeriod: 07:00-09:00 (AM Peak)\n  Phase 1: Hold North-South traffic 19 seconds (left turns allowed)\n  Phase 2: Hold East-West traffic 18 seconds\n  Cycle: 45 seconds + 4 seconds clearance per change\nExpected: avg delay 16s -> 18s (simulated)\n\nDemand basis: observed totals + assumed splits (assumed values are editable in the demand page):\n- turn_split: no turn breakdown in data — assumed split\n- class_all_car: no class breakdown in data — all counted vehicles simulated as 'car'\n\nSource: microsimulation (SUMO) — simulated estimate, not a field measurement.\nValidation: matches at approach level (100% of values GEH<5)\nObjective: min w1*avg_delay + w2*avg_queue - w3*throughput, weights 1, 1, 0.05",
+        "before": {
+          "avg_delay_s": 15.673136237345282,
+          "avg_queue_veh": 0.4962667328042307,
+          "collisions": 0.0,
+          "completed": 495.3333333333333,
+          "inserted": 592.0,
+          "max_queue_veh": 13.28904761904762,
+          "teleports": 0.0,
+          "throughput_vph": 990.6666666666666,
+          "avg_delay_per_approach": {
+            "E": 34.79842117758784,
+            "N": 6.275273040723138,
+            "S": 5.684191176470589,
+            "W": 22.33030258451598
+          },
+          "queue_per_approach": {
+            "E": 1.3166542328042274,
+            "N": 0.03502751322751322,
+            "S": 0.0078042328042328005,
+            "W": 0.6255809523809494
+          },
+          "warmup_s": 300,
+          "eval_s": 1800,
+          "seeds": [
+            3,
+            7,
+            11
+          ],
+          "score": -33.36393036318382,
+          "weights": {
+            "w1": 1.0,
+            "w2": 1.0,
+            "w3": 0.05
+          }
+        },
+        "after": {
+          "avg_delay_s": 18.348300691244237,
+          "avg_queue_veh": 0.5278624338624373,
+          "collisions": 0.0,
+          "completed": 496.6666666666667,
+          "inserted": 592.0,
+          "max_queue_veh": 13.04,
+          "teleports": 0.0,
+          "throughput_vph": 993.3333333333334,
+          "avg_delay_per_approach": {
+            "E": 21.3896261682243,
+            "N": 19.226670238871804,
+            "S": 16.241225490196076,
+            "W": 16.78146417445483
+          },
+          "queue_per_approach": {
+            "E": 0.570516402116407,
+            "N": 0.6932486772486791,
+            "S": 0.46931190476190915,
+            "W": 0.37837275132275366
+          },
+          "warmup_s": 300,
+          "eval_s": 1800,
+          "seeds": [
+            3,
+            7,
+            11
+          ],
+          "score": -30.79050354155999,
+          "weights": {
+            "w1": 1.0,
+            "w2": 1.0,
+            "w3": 0.05
+          }
+        },
+        "improvement": {
+          "delay_delta_s": 2.6751644538989545,
+          "queue_delta_veh": 0.03159570105820653,
+          "throughput_delta_vph": 2.6666666666667425
+        },
+        "validation": {
+          "status": "matches",
+          "level": "approach",
+          "pct_under_5": 100.0,
+          "pairs": [
+            {
+              "approach": "E",
+              "turn": "",
+              "observed": 110,
+              "simulated": 107,
+              "geh": 0.2880092164423916
+            },
+            {
+              "approach": "N",
+              "turn": "",
+              "observed": 150,
+              "simulated": 146.67,
+              "geh": 0.27341504944094686
+            },
+            {
+              "approach": "S",
+              "turn": "",
+              "observed": 140,
+              "simulated": 136,
+              "geh": 0.34050261230349943
+            },
+            {
+              "approach": "W",
+              "turn": "",
+              "observed": 110,
+              "simulated": 107,
+              "geh": 0.2880092164423916
+            }
+          ]
+        },
+        "demand_basis": "observed totals + assumed splits",
+        "assumptions": [
+          {
+            "kind": "turn_split",
+            "detail": "no turn breakdown in data — assumed split",
+            "editable": true,
+            "values": {
+              "T": 0.7,
+              "R": 0.15,
+              "L": 0.15
+            }
+          },
+          {
+            "kind": "class_all_car",
+            "detail": "no class breakdown in data — all counted vehicles simulated as 'car'",
+            "editable": false,
+            "values": null
+          }
+        ],
+        "objective": "min w1*avg_delay + w2*avg_queue - w3*throughput",
+        "weights": {
+          "w1": 1.0,
+          "w2": 1.0,
+          "w3": 0.05
+        },
+        "generated_at": "2026-12-07T06:23:37+00:00"
+      },
+      {
+        "period_id": "pm_peak",
+        "period_label": "PM Peak",
+        "window": "17:00-19:00",
+        "kind": "enforcer",
+        "plan": {
+          "cycle_s": 45,
+          "cycle_source": "webster",
+          "yellow_s": 3.0,
+          "all_red_s": 1.0,
+          "phases": [
+            {
+              "street": "NS",
+              "green_s": 25,
+              "left_turns": "permitted"
+            },
+            {
+              "street": "EW",
+              "green_s": 12,
+              "left_turns": "permitted"
+            }
+          ],
+          "min_green_s": 7,
+          "max_cycle_s": 240
+        },
+        "text": "Intersection: Crossing fixture — simple approach counts\nPeriod: 17:00-19:00 (PM Peak)\n  Phase 1: Hold North-South traffic 25 seconds (left turns allowed)\n  Phase 2: Hold East-West traffic 12 seconds\n  Cycle: 45 seconds + 4 seconds clearance per change\nExpected: avg delay 56s -> 20s (simulated)\n\nDemand basis: observed totals + assumed splits (assumed values are editable in the demand page):\n- turn_split: no turn breakdown in data — assumed split\n- class_all_car: no class breakdown in data — all counted vehicles simulated as 'car'\n\nSource: microsimulation (SUMO) — simulated estimate, not a field measurement.\nValidation: matches at approach level (100% of values GEH<5)\nObjective: min w1*avg_delay + w2*avg_queue - w3*throughput, weights 1, 1, 0.05",
+        "before": {
+          "avg_delay_s": 56.045136454691715,
+          "avg_queue_veh": 4.43315509259255,
+          "collisions": 0.0,
+          "completed": 563.0,
+          "inserted": 711.0,
+          "max_queue_veh": 30.540000000000003,
+          "teleports": 0.0,
+          "throughput_vph": 1126.0,
+          "avg_delay_per_approach": {
+            "E": 228.21621373825977,
+            "N": 6.21441947565543,
+            "S": 5.774690618762475,
+            "W": 60.78629581774296
+          },
+          "queue_per_approach": {
+            "E": 14.573483862433704,
+            "N": 0.040268518518518516,
+            "S": 0.021717989417989414,
+            "W": 3.097149999999989
+          },
+          "warmup_s": 300,
+          "eval_s": 1800,
+          "seeds": [
+            3,
+            7,
+            11
+          ],
+          "score": 4.178291547284263,
+          "weights": {
+            "w1": 1.0,
+            "w2": 1.0,
+            "w3": 0.05
+          }
+        },
+        "after": {
+          "avg_delay_s": 20.42177331344939,
+          "avg_queue_veh": 0.8409458333333332,
+          "collisions": 0.0,
+          "completed": 590.3333333333334,
+          "inserted": 714.0,
+          "max_queue_veh": 21.244761904761905,
+          "teleports": 0.0,
+          "throughput_vph": 1180.6666666666667,
+          "avg_delay_per_approach": {
+            "E": 31.73054200542005,
+            "N": 16.246900324675327,
+            "S": 13.273612774451097,
+            "W": 24.726562980030725
+          },
+          "queue_per_approach": {
+            "E": 1.4132410052910007,
+            "N": 0.600112433862437,
+            "S": 0.40366111111111275,
+            "W": 0.9467687830687822
+          },
+          "warmup_s": 300,
+          "eval_s": 1800,
+          "seeds": [
+            3,
+            7,
+            11
+          ],
+          "score": -37.77061418655062,
+          "weights": {
+            "w1": 1.0,
+            "w2": 1.0,
+            "w3": 0.05
+          }
+        },
+        "improvement": {
+          "delay_delta_s": -35.62336314124232,
+          "queue_delta_veh": -3.5922092592592167,
+          "throughput_delta_vph": 54.66666666666674
+        },
+        "validation": {
+          "status": "matches",
+          "level": "approach",
+          "pct_under_5": 100.0,
+          "pairs": [
+            {
+              "approach": "E",
+              "turn": "",
+              "observed": 130,
+              "simulated": 123,
+              "geh": 0.6223759142641418
+            },
+            {
+              "approach": "N",
+              "turn": "",
+              "observed": 180,
+              "simulated": 175.67,
+              "geh": 0.3246977481604583
+            },
+            {
+              "approach": "S",
+              "turn": "",
+              "observed": 170,
+              "simulated": 167,
+              "geh": 0.23111136473140362
+            },
+            {
+              "approach": "W",
+              "turn": "",
+              "observed": 130,
+              "simulated": 124.67,
+              "geh": 0.472338463708082
+            }
+          ]
+        },
+        "demand_basis": "observed totals + assumed splits",
+        "assumptions": [
+          {
+            "kind": "turn_split",
+            "detail": "no turn breakdown in data — assumed split",
+            "editable": true,
+            "values": {
+              "T": 0.7,
+              "R": 0.15,
+              "L": 0.15
+            }
+          },
+          {
+            "kind": "class_all_car",
+            "detail": "no class breakdown in data — all counted vehicles simulated as 'car'",
+            "editable": false,
+            "values": null
+          }
+        ],
+        "objective": "min w1*avg_delay + w2*avg_queue - w3*throughput",
+        "weights": {
+          "w1": 1.0,
+          "w2": 1.0,
+          "w3": 0.05
+        },
+        "generated_at": "2026-12-07T06:23:37+00:00"
+      }
+    ],
+    "skipped_periods": [
+      {
+        "id": "midday",
+        "message": "no counts for period midday (Midday 11:00-14:00) — provide data (AGENTS §7: do not invent demand)"
+      },
+      {
+        "id": "night",
+        "message": "no counts for period night (Night 22:00-06:00) — provide data (AGENTS §7: do not invent demand)"
+      }
+    ],
+    "cache_hits": 96,
+    "wall_time_s": 0.8,
+    "objective": "min w1*avg_delay + w2*avg_queue - w3*throughput",
+    "weights": {
+      "w1": 1.0,
+      "w2": 1.0,
+      "w3": 0.05
+    }
+  }
+}

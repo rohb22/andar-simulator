@@ -1,0 +1,389 @@
+{
+  "source": "sample data (synthetic) — for demonstration only",
+  "junctions": [
+    {
+      "id": "1",
+      "type": "traffic_light",
+      "lon": 121.0475,
+      "lat": 14.4093
+    },
+    {
+      "id": "101",
+      "type": "dead_end",
+      "lon": 121.0475,
+      "lat": 14.4111
+    },
+    {
+      "id": "102",
+      "type": "dead_end",
+      "lon": 121.04955,
+      "lat": 14.4093
+    },
+    {
+      "id": "103",
+      "type": "dead_end",
+      "lon": 121.0475,
+      "lat": 14.4075
+    },
+    {
+      "id": "104",
+      "type": "dead_end",
+      "lon": 121.04545,
+      "lat": 14.4093
+    }
+  ],
+  "edges": [
+    {
+      "id": "-201",
+      "from_junction": "1",
+      "to_junction": "101",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "N",
+      "shape": [
+        [
+          121.047515,
+          14.409365
+        ],
+        [
+          121.047515,
+          14.4111
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "-202",
+      "from_junction": "1",
+      "to_junction": "102",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "E",
+      "shape": [
+        [
+          121.047567,
+          14.409286
+        ],
+        [
+          121.04955,
+          14.409286
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "-203",
+      "from_junction": "1",
+      "to_junction": "103",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "S",
+      "shape": [
+        [
+          121.047485,
+          14.409235
+        ],
+        [
+          121.047485,
+          14.4075
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "-204",
+      "from_junction": "1",
+      "to_junction": "104",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "W",
+      "shape": [
+        [
+          121.047433,
+          14.409314
+        ],
+        [
+          121.04545,
+          14.409315
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "201",
+      "from_junction": "101",
+      "to_junction": "1",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "N",
+      "shape": [
+        [
+          121.047485,
+          14.4111
+        ],
+        [
+          121.047485,
+          14.409365
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "202",
+      "from_junction": "102",
+      "to_junction": "1",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "E",
+      "shape": [
+        [
+          121.04955,
+          14.409315
+        ],
+        [
+          121.047567,
+          14.409314
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "203",
+      "from_junction": "103",
+      "to_junction": "1",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "S",
+      "shape": [
+        [
+          121.047515,
+          14.4075
+        ],
+        [
+          121.047515,
+          14.409235
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "204",
+      "from_junction": "104",
+      "to_junction": "1",
+      "name": "",
+      "lane_count": 1,
+      "speed_kmh": 50.004000000000005,
+      "one_way": false,
+      "label": "W",
+      "shape": [
+        [
+          121.04545,
+          14.409286
+        ],
+        [
+          121.047433,
+          14.409286
+        ]
+      ],
+      "lanes": [
+        {
+          "index": 0,
+          "speed_kmh": 50.004000000000005,
+          "allows": [
+            "passenger",
+            "bus",
+            "truck",
+            "motorcycle",
+            "moped"
+          ]
+        }
+      ]
+    }
+  ],
+  "turns": [
+    {
+      "from_edge": "201",
+      "to_edge": "-202",
+      "turn": "L",
+      "from_label": "N",
+      "to_label": "E"
+    },
+    {
+      "from_edge": "201",
+      "to_edge": "-203",
+      "turn": "T",
+      "from_label": "N",
+      "to_label": "S"
+    },
+    {
+      "from_edge": "201",
+      "to_edge": "-204",
+      "turn": "R",
+      "from_label": "N",
+      "to_label": "W"
+    },
+    {
+      "from_edge": "202",
+      "to_edge": "-203",
+      "turn": "L",
+      "from_label": "E",
+      "to_label": "S"
+    },
+    {
+      "from_edge": "202",
+      "to_edge": "-204",
+      "turn": "T",
+      "from_label": "E",
+      "to_label": "W"
+    },
+    {
+      "from_edge": "202",
+      "to_edge": "-201",
+      "turn": "R",
+      "from_label": "E",
+      "to_label": "N"
+    },
+    {
+      "from_edge": "203",
+      "to_edge": "-204",
+      "turn": "L",
+      "from_label": "S",
+      "to_label": "W"
+    },
+    {
+      "from_edge": "203",
+      "to_edge": "-201",
+      "turn": "T",
+      "from_label": "S",
+      "to_label": "N"
+    },
+    {
+      "from_edge": "203",
+      "to_edge": "-202",
+      "turn": "R",
+      "from_label": "S",
+      "to_label": "E"
+    },
+    {
+      "from_edge": "204",
+      "to_edge": "-201",
+      "turn": "L",
+      "from_label": "W",
+      "to_label": "N"
+    },
+    {
+      "from_edge": "204",
+      "to_edge": "-202",
+      "turn": "T",
+      "from_label": "W",
+      "to_label": "E"
+    },
+    {
+      "from_edge": "204",
+      "to_edge": "-203",
+      "turn": "R",
+      "from_label": "W",
+      "to_label": "S"
+    }
+  ],
+  "junction_id": "1",
+  "network_version": 1
+}
