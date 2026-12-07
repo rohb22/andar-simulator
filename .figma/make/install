@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The sandbox provides pnpm while this imported repo keeps an npm lockfile.
+# Avoid creating or rewriting lock metadata; install the declared dependencies only.
+exec pnpm --dir frontend install --lockfile=false
