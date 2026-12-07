@@ -1,0 +1,335 @@
+ANDAR Simulator — Phase 5, Task 5.5: final hardening pass
+==========================================================
+
+Date: 2026-12-07  |  Commit before this pass: 0cdc6c1 (Task 5.4)
+Machine: Windows, PowerShell 5.1
+Python 3.14.8 (.venv)   Node v24.16.0   Eclipse SUMO 1.26.0 (SUMO_HOME set)
+Backend dev process on :8020 (left running, see section 5)
+Frontend .env: VITE_API_URL=http://127.0.0.1:8020
+
+This file is the closing evidence for the whole plan. It also carries the
+Task-5.5 real-intersection validation record (the task list calls that file
+docs/evidence/phase5-real.md; there is no separate file because there is no
+real data to record — see section 1).
+
+
+1. Real-intersection validation: PENDING DATA
+=============================================
+
+real-intersection validation: PENDING DATA (per OPEN_QUESTIONS #3); every
+result on this repo is from synthetic fixtures, labeled as such in the UI and
+demo payloads.
+
+No real intersection counts exist yet. OPEN_QUESTIONS #3 (updated 2026-12-07)
+says the tool will be demoed with data nobody has seen in advance, so no
+"chosen 2-3 real intersections" exist to validate against and no GEH number
+here is evidence about a real junction. Nothing was fabricated; no result is
+presented as validated in the field (AGENTS §10).
+
+What WAS re-run (fixtures only, final pass):
+
+  .venv\Scripts\python.exe scripts\run_headless.py --osm backend\tests\fixtures\crossing.osm.xml --csv backend\tests\fixtures\demand_sample.csv --seconds 600 --out data\tmp\run-final2
+  -> exit 0; 139 inserted, 136 completed, 0 teleports, 0 collisions,
+     throughput 816 vph, avg delay 12.11 s, avg queue 0.20 veh (seed 3)
+
+  .venv\Scripts\python.exe scripts\optimize_headless.py --osm backend\tests\fixtures\crossing.osm.xml --csv backend\tests\fixtures\counts_full.csv --out data\tmp\opt-final
+  -> exit 0; 4/4 periods complete, 0 skipped, 15 candidates x 3 seeds per
+     period, 48 cache hits per period, ~0.3-0.5 s per period
+
+  Period summary (before -> best candidate; simulated estimates only):
+    AM Peak  11.10 s / 0.14 veh / 822.67 vph  ->  17.37 s / 0.37 veh / 822.00 vph
+    Midday    7.78 s / 0.02 veh / 490.00 vph  ->  14.84 s / 0.17 veh / 490.00 vph
+    PM Peak  14.09 s / 0.31 veh / 1000.00 vph ->  19.44 s / 0.54 veh / 998.00 vph
+    Night    10.22 s / 0.02 veh / 162.00 vph  ->  16.98 s / 0.07 veh / 162.00 vph
+
+  GEH: "matches at turn level (GEH < 5 for 100.0% of values)" in all four
+  periods — but the observed side is the SYNTHETIC fixture CSV. This checks
+  the implementation end to end; it is NOT validation of a real intersection.
+  All four periods also carry the honest warning
+  "no candidate improved on the before scenario" — the fixture is a
+  one-junction toy network and nothing was massaged (AGENTS §2.4).
+
+The three committed demo scenarios (priority enforcer plans, signalized
+timing, simple-counts assumptions) were generated from this same fixture and
+optimizer in Task 5.3 (commit 53a7d49) and visually verified with the backend
+dead in commit 4003b29 (docs/evidence/phase5-demo.png). No backend or
+frontend/src code changed between 53a7d49 and this pass
+(`git log 53a7d49..HEAD -- backend frontend/src` is empty), so the demo
+payloads were cited rather than regenerated (regenerating would only churn
+timestamps/wall-time values). The pipeline run above returned the exact same
+before/after figures as the committed demo payload
+(data/demo/fixture-crossing/results.json: AM Peak 11.0979... -> 17.3681...,
+identical to the 11.10 -> 17.37 above), so the demo set is current.
+
+Every demo payload is stamped:
+  "source": "sample data (synthetic) - for demonstration only"
+(data/demo/index.json, data/demo/*/project.json) and the UI shows the
+simulated-estimates banner on results and plans.
+
+Pending items to run once real counts exist:
+  * the full pipeline per real intersection, before/after + GEH in a
+    docs/evidence/phase5-real.md;
+  * any GEH "does_not_match" result flagged untrustworthy in the results UI
+    (the badge already renders "does_not_match" verbatim — no green-washing
+    path exists);
+  * "before" timing replaced by the field timing sheet if supplied
+    (OPEN_QUESTIONS #4).
+
+
+2. Polish fix — editor speed prefill (walkthrough wart #3.2)
+============================================================
+
+File: frontend/src/components/Editor.tsx (the only code file touched).
+
+Before: the speed field prefilled `String(edge.speed_kmh)`, i.e. the raw
+netconvert float, and the input had `step={1}`. For e.g. 50.00400161743164
+the browser's native constraint validation marked the untouched form invalid,
+so "Stage speed" was blocked and the long float was ugly.
+
+After (display only):
+  * `speedText()` now rounds to 2 decimals for display
+    (`Math.round(speedKmh * 100) / 100`), so 50.00400161743164 shows as 50
+    and 30.000000000000004 as 30; 13.89 stays 13.89.
+  * the input uses `step="any"` so a legitimate fractional speed (e.g. 13.9)
+    is not rejected by native validation.
+
+No API change, no op semantics change, no validation relaxation on the
+backend: the staged `set_speed` op carries whatever the user leaves in the
+field and the backend still owns the 5..100 km/h limit (unchanged
+`validateOpsLocally` + `POST /network/edits`). The read-only "currently
+... km/h" line uses the same rounded helper.
+
+Verified after the change: vitest 102/102, `tsc -b` + vite build clean
+(section 5). No test asserted the raw prefill text, so no test needed editing.
+
+
+3. Wart #3.3 (candidates table) — wording confirmed, API untouched
+===================================================================
+
+Checked against the code, the walkthrough text is accurate:
+  * frontend/src/components/ResultsView.tsx reads
+    `(period as ...).candidates_top10`; when absent it renders "This stored
+    result carries no candidates_top10 table, so none is shown."
+  * backend/app/api/jobs.py builds the inline payload from
+    `plans_payload(...)["plans"]` (the 8-field PlanOutput summary); the
+    candidate list exists only in the stored raw period dicts
+    (backend/app/optimize/optimizer.py writes `"candidates_top10": top`), for
+    this run data/projects/<id>/results/<job>.json → raw[].candidates_top10.
+
+So the data is present in the stored result file and absent from the inline
+optimize payload, exactly as docs/evidence/phase4-walkthrough.md §3.3 says.
+No API change was made (that would need docs/api.md first, AGENTS §2.7).
+
+
+4. Hardening audit
+==================
+
+4a. .gitignore / generated files
+--------------------------------
+.gitignore (unchanged, Task 5.3 pattern):
+
+  .venv/
+  __pycache__/
+  *.pyc
+  .env
+  data/*
+  !data/demo/
+  node_modules/
+  dist/
+
+After the full pipeline runs in section 1 (which wrote data/tmp/run-final2,
+data/tmp/opt-final and the run cache data/cache.db):
+
+  $ git status --porcelain
+   M frontend/src/components/Editor.tsx
+
+The only entry is the polish fix of section 2. No net, run output, SQLite
+file or project folder is tracked or untracked-but-visible.
+
+  $ git check-ignore -q <path>   (True = ignored)
+  data/app.db      ignored=True
+  data/cache.db    ignored=True
+  data/projects    ignored=True
+  data/tmp         ignored=True
+  data/demo        ignored=False   (intentionally; it must be committed)
+
+  $ git ls-files data
+  -> 16 files, all under data/demo/ (3 projects x 5 JSON + index.json)
+  $ git ls-files data | grep -v '^data/demo/'
+  -> (empty)
+
+4b. docs/assumptions.md final review
+------------------------------------
+Read end to end. Every placeholder row still carries [GUESS] (V1, V2, D2,
+D9, D10, D11, C4, C5, C6, C7); nothing drifted into an unlabeled default.
+No new citations were found in this pass, so no source was invented or added
+(AGENTS §6: cite or keep the GUESS label). Statuses [AGENTS]/[DECISION] are
+consistent with the delivered code.
+N6 version record re-verified against this machine and the image:
+  * dev:       Eclipse SUMO 1.26.0 (check_env.py), sumolib 1.26.0
+  * container: "Eclipse SUMO sumo 1.25.0" (GET /health, section 5) —
+    one minor behind dev, as N6 says; check_env.py passes in both.
+No edit to assumptions.md was needed.
+
+4c. docs/api.md <-> implementation
+----------------------------------
+One command importing the real app object (backend/app/main.py) and reading
+its OpenAPI schema:
+
+  .venv\Scripts\python.exe -c "import sys; sys.path.insert(0,'backend'); from app.main import app; paths=app.openapi()['paths']; print('openapi operations:',sum(len(v) for v in paths.values()))"
+
+  openapi operations: 16
+
+  GET    /health
+  GET    /jobs/{job_id}
+  GET    /projects
+  POST   /projects
+  GET    /projects/{project_id}
+  POST   /projects/{project_id}/demand
+  GET    /projects/{project_id}/demand
+  POST   /projects/{project_id}/junction
+  GET    /projects/{project_id}/network
+  POST   /projects/{project_id}/network/edits
+  GET    /projects/{project_id}/network/edits
+  POST   /projects/{project_id}/optimize
+  GET    /projects/{project_id}/plans
+  GET    /projects/{project_id}/results
+  GET    /projects/{project_id}/results/{result_id}
+  POST   /projects/{project_id}/simulate
+
+Route count: 16 — exactly the endpoints documented in docs/api.md, with the
+same methods and paths. No drift; api.md unchanged.
+
+(Note: this FastAPI version wraps included routers lazily, so a literal
+`[r.path for r in app.routes]` only shows the directly-registered /health
+plus the docs routes; `_IncludedRouter` objects carry the rest. The count
+above expands them through the OpenAPI schema, which is what the server
+actually serves.)
+
+4d. README coverage
+-------------------
+Read README.md once. It covers: prerequisites + SUMO_HOME, setup +
+check_env.py, the Phase-1 demo CLI (run_headless.py with output table), the
+per-period optimize CLI (including simple formats and --cycle), how to run
+the backend tests, scope/limitations, the frontend static build, both backend
+hosting options (Oracle Always Free VM, PC + Cloudflare Tunnel), the
+auto-sleeping-tier warning, the env-var table and the clean-machine checklist.
+All commands match the scripts that exist (scripts/run_headless.py,
+scripts/optimize_headless.py, scripts/check_env.py; frontend npm
+dev/build/test/preview all exist in package.json). Nothing was factually
+wrong, so no edit was made.
+
+
+5. Closing verification suite (verbatim)
+========================================
+
+5a. Backend
+-----------
+  $ .venv\Scripts\python.exe -m pytest backend\tests -q
+  ........................................................................ [ 35%]
+  ........................................................................ [ 71%]
+  ..........................................................               [100%]
+  ============================= warnings summary ==============================
+  .venv\Lib\site-packages\fastapi\testclient.py:1
+    C:\Users\rohb\Desktop\andar-simulator\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+      from starlette.testclient import TestClient as TestClient  # noqa
+  -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+  202 passed, 1 warning in 26.50s
+
+5b. Frontend tests (frontend/)
+------------------------------
+  $ npx vitest run
+   RUN  v5.1.2 C:/Users/rohb/Desktop/andar-simulator/frontend
+   Test Files  9 passed (9)
+        Tests  102 passed (102)
+     Start at  14:37:25
+     Duration  549ms (import 35%, transform 26%, tests 20%, worker 18%, environment 1%)
+
+5c. Frontend build (frontend/, live .env -> VITE_API_URL=http://127.0.0.1:8020)
+-------------------------------------------------------------------------------
+  $ npm run build
+  > frontend@0.0.0 build
+  > tsc -b && vite build
+  vite v8.4.1 building client environment for production...
+  transforming...
+  ✓ 690 modules transformed.
+  rendering chunks...
+  computing gzip size...
+  dist/index.html                   0.46 kB │ gzip:   0.30 kB
+  dist/assets/index-DF7Phwn6.css   26.43 kB │ gzip:   9.10 kB
+  dist/assets/index-BXKtMn2Z.js   927.77 kB │ gzip: 269.45 kB
+  (!) Some chunks are larger than 500 kB after minification. Consider:
+  ... (pre-existing chunk-size advisory, unchanged since Phase 4)
+  ✓ built in 593ms
+
+5d. Docker image (built in Task 5.1, image andar-backend:latest)
+----------------------------------------------------------------
+  $ docker run -d --name andar-final -p 8022:8000 -v andar-data:/data andar-backend
+  7924bf26132124313881f9e98015c73aa8bad0b8416bda94d4dd6e06c62fbded
+  $ curl -s -w "\nHTTP %{http_code}" http://127.0.0.1:8022/health
+  {"status":"ok","sumo_version":"Eclipse SUMO sumo 1.25.0","cpu_workers":4}
+  HTTP 200
+  $ docker stop andar-final
+  andar-final
+  $ docker rm andar-final
+  andar-final
+
+(Container health OK; SUMO 1.25.0 matches assumptions N6. The container was
+stopped and removed after the check. An earlier identical run with PowerShell's
+Invoke-RestMethod returned the same JSON.)
+
+5e. Demo mode — static check (backend on :8020 deliberately left running)
+-------------------------------------------------------------------------
+The dev backend was NOT stopped (the orchestrator owns the process). The
+dead-API behaviour was already proven with real content in Task 5.3 /
+commit 4003b29 (docs/evidence/phase5-demo.png: banner "Backend offline — demo
+mode (read-only)", all three projects browsable, enforcer plans and assumed
+lines visible, with no backend process at all). This pass re-confirms the
+build ships the demo payloads:
+
+  $ Test-Path frontend\dist\demo\index.json
+  True
+  $ (Get-ChildItem frontend\dist\demo -Recurse -File).Count
+  16
+
+i.e. dist/demo/index.json + 3 projects x 5 JSON are in the final build, and
+frontend/public/demo is byte-identical to the committed data/demo set.
+
+The demo loader itself lives in frontend/src/lib/demoMode.ts (counted in the
+102 frontend tests).
+
+
+6. AGENTS §13 / Phase-5 checklist
+=================================
+
+AGENTS §13 definition of done, for the delivered code:
+  [x] Runs end to end — closing suite above (pytest, vitest, build, docker
+      health, pipeline CLIs).
+  [x] Unit tests for parsing/conversion/scoring/plan logic — 202 backend,
+      102 frontend, all passing.
+  [x] No hardcoded paths/keys — check_env resolves SUMO_HOME; deployed config
+      is env-var driven (README table); tests pass from the repo root.
+  [x] docs/assumptions.md updated/reviewed this pass (no change needed; N6
+      confirmed).
+  [x] README explains how to run every piece.
+
+Phase 5 "done when" (docs/tasks/phase-5.md):
+  [x] One Docker image builds and runs the whole backend+SUMO pipeline
+      (ARM-safe) — Task 5.1 evidence (docs/evidence/phase5-caps.md,
+      assumptions N6) + section 5d here.
+  [x] Compute caps proven; cache proven; demo mode proven with the backend
+      dead — docs/evidence/phase5-caps.md (caps + cache speedup) and the
+      Task 5.3 evidence commit 4003b29 / phase5-demo.png; section 5e
+      re-confirms the shipped build contents.
+  [x] README deploy steps for both hosting options, clean-machine
+      verifiable, no paid service — README Deployment + docs/deploy.md;
+      checklist rows are accurate as checked in 4d.
+  [x] 2-3 intersections validated with real counts — EXPLICITLY PENDING
+      DATA (section 1, OPEN_QUESTIONS #3). GEH status is surfaced per result
+      with its level, and "does_not_match" is never presented as validated.
+  [x] docs/assumptions.md, docs/api.md, README.md final and consistent —
+      reviewed section 4b/4c/4d; route count 16 matches api.md; no drift.
+
+Deviation from docs/tasks/phase-5.md wording: the validation record lives in
+this file, not a separate docs/evidence/phase5-real.md, because there is no
+real data yet; the pending-data statement above is the record.

@@ -71,9 +71,17 @@ interface AppliedOutcome {
   notes: string[]
 }
 
-/** The contract's `speed_kmh` as input text (`String` drops a trailing `.0`). */
+/**
+ * The contract's `speed_kmh` as input text, rounded to 2 decimals for DISPLAY
+ * only. `netconvert` writes full floats (e.g. `50.00400161743164`); showing
+ * them raw is ugly and, with a whole-number `step`, the browser marks the
+ * untouched prefill invalid. Rounding is presentation-only — the staged op
+ * carries whatever the user leaves in the field and the backend owns the
+ * real 5..100 limit.
+ */
 function speedText(speedKmh: number): string {
-  return String(speedKmh)
+  const rounded = Math.round(speedKmh * 100) / 100
+  return String(rounded)
 }
 
 // --- Edge panel: lane count, speed, one-way ----------------------------------
@@ -142,7 +150,7 @@ function EdgePanel({ edge, staged, onStage }: EdgePanelProps) {
           type="number"
           min={SPEED_KMH_MIN}
           max={SPEED_KMH_MAX}
-          step={1}
+          step="any"
           value={speed}
           onChange={(event) => setSpeed(event.target.value)}
         />
