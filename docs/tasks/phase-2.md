@@ -439,10 +439,10 @@
      (AGENTS §9: the chosen objective is stored with every result).
   4. Tests with a **fake runner** (no SUMO): canned metrics, e.g. seed 3 →
      avg_delay 20, queue 5, throughput 900; seed 7 → 40, 10, 800; weights
-     `{1,1,0.05}` → scores `-20` and `10` → mean `-5`, std `15` (state the
-     arithmetic in comments and assert it); a second call with the same
-     inputs and a counting cache stub hits the cache and never calls the
-     runner.
+     `{1,1,0.05}` → scores `-20` and `10` → mean `-5`, sample std
+     `sqrt((225 + 225) / 1) = sqrt(450) ≈ 21.213` (state this arithmetic in
+     comments and assert to 2 decimals); a second call with the same inputs
+     and a counting cache stub hits the cache and never calls the runner.
 - **Verify:** `.venv\Scripts\python.exe -m pytest backend\tests\test_evaluate.py -q`
 - **Expected:** `3 passed`.
 - **Do NOT touch:** `metrics.py`.
