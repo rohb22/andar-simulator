@@ -24,6 +24,7 @@ from app import config as cfg
 from app.api import projects as projects_api
 from app.models.errors import (
     CODE_INTERNAL,
+    CODE_NOT_FOUND,
     CODE_VALIDATION,
     MESSAGE_INVALID_BODY,
     MESSAGE_UNEXPECTED,
@@ -59,8 +60,18 @@ async def request_validation_handler(
 async def http_exception_handler(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    """`HTTPException` keeps its status; its detail becomes the envelope message."""
-    code = CODE_VALIDATION if exc.status_code == 400 else CODE_INTERNAL
+    """`HTTPException` keeps its status; its detail becomes the envelope message.
+
+    400 -> VALIDATION, 404 -> NOT_FOUND (the common `raise HTTPException(...)`
+    cases); endpoint-specific codes (PRECONDITION, JOB_RUNNING, SUMO_FAILED,
+    OVERPASS_FAILED, ...) are raised via `error_response` by the endpoints.
+    """
+    if exc.status_code == 400:
+        code = CODE_VALIDATION
+    elif exc.status_code == 404:
+        code = CODE_NOT_FOUND
+    else:
+        code = CODE_INTERNAL
     return error_response(exc.status_code, code, str(exc.detail))
 
 

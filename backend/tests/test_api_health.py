@@ -116,17 +116,17 @@ def test_http_exception_keeps_status_and_uses_detail_as_message() -> None:
     }
 
 
-def test_http_exception_non_400_is_internal_code() -> None:
+def test_http_exception_404_is_not_found_code() -> None:
     probe_client = TestClient(_build_probe_app())
 
     response = probe_client.get("/probe/http-404")
 
-    # Task 3.1 maps non-400 HTTPExceptions to INTERNAL; later tasks introduce
-    # the endpoint-specific codes (NOT_FOUND, PRECONDITION, ...).
+    # 404 maps to NOT_FOUND; endpoint-specific codes (PRECONDITION,
+    # JOB_RUNNING, SUMO_FAILED, ...) are raised via error_response.
     assert response.status_code == 404
     assert response.json() == {
         "error": {
-            "code": "INTERNAL",
+            "code": "NOT_FOUND",
             "message": "project p_deadbeef not found",
             "details": [],
         }

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 # Error codes from the contract table (docs/api.md). Only the ones this module
 # needs today; later tasks add the endpoint-specific codes where they raise.
 CODE_VALIDATION = "VALIDATION"
+CODE_NOT_FOUND = "NOT_FOUND"
 CODE_INTERNAL = "INTERNAL"
 
 # Plain-language fallbacks so no handler ever leaks an exception repr.
