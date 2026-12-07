@@ -76,6 +76,7 @@ whenever an assumption changes (AGENTS §13). Statuses:
 | N5 | bbox OSM fetch uses Overpass (free, rate-limited; area ≤ 0.5 km², retries with backoff); .osm.xml file upload is always available. | [DECISION] | Free + reliable fallback |
 | N6 | Dev uses the installed native SUMO (`SUMO_HOME`); Docker uses Debian's `sumo` package. Recorded versions: dev = Eclipse SUMO **1.26.0** with `sumolib`/`traci` pinned to **1.26.0** (Task 1.1, 2026-11-29); container = *(fill in Task 5.1)*; any drift noted. | [DECISION] | No paid binaries; ARM-safe image |
 | N7 | The intersection target junction is auto-picked (most incoming edges) and user-correctable via API/UI. | [DECISION] | One-intersection scope |
+| N8 | lon/lat for display: sumolib's converter (requires pyproj) is used when available; otherwise a pure-Python inverse of the net's own WGS84-UTM `projParameter` (validated ≤ 0.01 m on the fixture, Task 3.4); non-UTM projections raise loudly rather than inventing coordinates. netconvert OSM imports are always UTM, so the fallback covers the real use case. | [DECISION] | No heavy binary dependency; loud failure instead of silent wrongness |
 
 ## Anything added later
 
