@@ -309,9 +309,10 @@ def test_plans_payload_keys_match_the_api_plan_output_schema() -> None:
     # The plan is a plain dict, not the Task 2.6 dataclass (JSON payload).
     assert plan["plan"]["cycle_s"] == 51
     assert plan["plan"]["phases"][0] == {
-        "street": "NS",
+        "name": "NS",
         "green_s": 29,
         "left_turns": "permitted",
+        "movements": [],
     }
 
     assert plan["before"]["avg_delay_s"] == 38.0

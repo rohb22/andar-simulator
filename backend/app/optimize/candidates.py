@@ -53,7 +53,7 @@ SPLIT_PERCENTS = (80, 90, 100, 110, 120)
 
 def _greens(plan: TimingPlan) -> dict[str, int]:
     """Green time per street of a plan, keyed by ``"NS"`` / ``"EW"``."""
-    return {phase.street: phase.green_s for phase in plan.phases}
+    return {phase.name: phase.green_s for phase in plan.phases}
 
 
 def _candidate_cycles(webster_plan: TimingPlan, cfg) -> list[int]:
@@ -106,7 +106,7 @@ def _make_plan(
     template: TimingPlan, cycle_s: int, g_ns: int, g_ew: int, cfg
 ) -> TimingPlan:
     """Copy the template's intervals but replace the cycle and green split."""
-    left_turns = {phase.street: phase.left_turns for phase in template.phases}
+    left_turns = {phase.name: phase.left_turns for phase in template.phases}
     return TimingPlan(
         cycle_s=cycle_s,
         cycle_source=template.cycle_source,
@@ -114,12 +114,12 @@ def _make_plan(
         all_red_s=template.all_red_s,
         phases=[
             TimingPhase(
-                street=NS_STREET,
+                name=NS_STREET,
                 green_s=g_ns,
                 left_turns=left_turns.get(NS_STREET, "permitted"),
             ),
             TimingPhase(
-                street=EW_STREET,
+                name=EW_STREET,
                 green_s=g_ew,
                 left_turns=left_turns.get(EW_STREET, "permitted"),
             ),
@@ -216,7 +216,7 @@ def validate_plan(plan: TimingPlan, cfg) -> list[str]:
     for phase in plan.phases:
         if phase.green_s < cfg.MIN_GREEN_S:
             errors.append(
-                f"{phase.street} green {phase.green_s} s is below the "
+                f"{phase.name} green {phase.green_s} s is below the "
                 f"{cfg.MIN_GREEN_S} s minimum"
             )
 

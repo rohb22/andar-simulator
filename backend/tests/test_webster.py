@@ -1,4 +1,5 @@
-"""Tests for the Webster two-phase baseline (docs/tasks/phase-2.md Task 2.6).
+"""Tests for the Webster baselines (docs/tasks/phase-2.md Task 2.6 and the
+addendum Task P.2 K-phase extension).
 
 The arithmetic is the point: each worked example below is hand-computed in a
 comment so a formula change cannot pass silently. All flows are PCU/h per
@@ -15,6 +16,8 @@ from app.optimize.webster import (
     TimingPlan,
     WebsterUnsatError,
     pcu_rates_by_approach,
+    phase_y_for_plan,
+    webster_phases,
     webster_two_phase,
 )
 
@@ -39,7 +42,7 @@ def _row(approach, turn, class_id, count, start_hour=7, end_hour=8) -> CountsRow
 
 
 def _greens(plan: TimingPlan) -> dict[str, int]:
-    return {phase.street: phase.green_s for phase in plan.phases}
+    return {phase.name: phase.green_s for phase in plan.phases}
 
 
 def test_pcu_rates_sum_all_turns_and_classes_and_scale_to_the_hour():
@@ -161,3 +164,196 @@ def test_saturated_free_cycle_raises_but_an_operator_cycle_may_still_fit():
     )
     assert plan.cycle_s == 180
     assert plan.cycle_source == "operator"
+
+
+# --- K single-approach phases (addendum Task P.2) --------------------------
+
+
+def test_three_phase_free_cycle_matches_the_worked_example():
+    # phase_y = [.40, .30, .10] -> Y = .80, K = 3 phases.
+    # L    = 3 * (3 + 1) = 12 s (one interchange per phase)
+    # C    = (1.5 * 12 + 5) / (1 - 0.80) = 23 / 0.20 = 115 s
+    # G    = 115 - 12 = 103 s
+    # g1   = round(103 * .40 / .80) = round(51.5)  = 52  (half-even -> 52)
+    # g2   = round(103 * .30 / .80) = round(38.625) = 39
+    # g3   = round(103 * .10 / .80) = round(12.875) = 13
+    # Σg   = 104, one second over the 103 s of green -> the residual (-1) goes
+    # to the busiest phase (phase 1), so g1 = 51.
+    # Final: 51 + 39 + 13 + 12 = 115 s; every green is above MIN_GREEN_S = 7.
+    plan = webster_phases([0.40, 0.30, 0.10], config)
+
+    assert isinstance(plan, TimingPlan)
+    assert plan.cycle_s == 115
+    assert plan.cycle_source == "webster"
+    assert [phase.green_s for phase in plan.phases] == [51, 39, 13]
+    assert sum(phase.green_s for phase in plan.phases) + 12 == plan.cycle_s
+    # The plan is self-consistent with the config it was built from.
+    assert plan.yellow_s == config.YELLOW_S
+    assert plan.all_red_s == config.ALL_RED_S
+    assert plan.min_green_s == config.MIN_GREEN_S
+    assert plan.max_cycle_s == config.MAX_CYCLE_S
+    # Unnamed phases get the "Phase n" defaults; movements belong to P.4.
+    assert [phase.name for phase in plan.phases] == [
+        "Phase 1",
+        "Phase 2",
+        "Phase 3",
+    ]
+    assert all(phase.left_turns == "permitted" for phase in plan.phases)
+    assert all(phase.movements == [] for phase in plan.phases)
+
+
+def test_operator_cycle_is_kept_exactly_and_split_across_three_phases():
+    # Y = .45 + .25 + .05 = .75; L = 3 * (3 + 1) = 12 s; C = 180 s (operator).
+    # G    = 180 - 12 = 168 s
+    # g1   = round(168 * .45 / .75) = round(100.8) = 101
+    # g2   = round(168 * .25 / .75) = round(56.0)  = 56
+    # g3   = round(168 * .05 / .75) = round(11.2)  = 11
+    # Σg   = 168 exactly, so there is no rounding residual.
+    # 101 + 56 + 11 + 12 = 180 s: the operator's cycle is never changed.
+    plan = webster_phases(
+        [0.45, 0.25, 0.05],
+        config,
+        fixed_cycle_s=180,
+        names=["Northbound", "Eastbound", "Southbound"],
+    )
+
+    assert plan.cycle_s == 180
+    assert plan.cycle_source == "operator"
+    assert [phase.green_s for phase in plan.phases] == [101, 56, 11]
+    assert [phase.name for phase in plan.phases] == [
+        "Northbound",
+        "Eastbound",
+        "Southbound",
+    ]
+    assert sum(phase.green_s for phase in plan.phases) + 12 == 180
+
+
+def test_low_demand_three_phase_plan_is_floored_to_the_minimum_cycle():
+    # The Webster formula alone would ask for 23 / (1 - .006) = 23.1 s.
+    # A stand-in config with MIN_CYCLE_S = 15 s exposes the K-phase floor;
+    # with the real MIN_CYCLE_S = 45 s the clamp would already be above it.
+    tight_cfg = SimpleNamespace(
+        YELLOW_S=3.0,
+        ALL_RED_S=1.0,
+        MIN_GREEN_S=7,
+        MIN_CYCLE_S=15,
+        MAX_CYCLE_S=240,
+    )
+    # min_cycle = K * (MIN_GREEN_S + YELLOW_S + ALL_RED_S) = 3 * (7 + 3 + 1)
+    # = 33 s: each single-approach phase needs its own green + clearance.
+    # G = 33 - 3 * 4 = 21 s; equal ratios -> 7 s each, exactly the minimum.
+    plan = webster_phases([0.002, 0.002, 0.002], tight_cfg)
+
+    assert plan.cycle_s == 33
+    assert [phase.green_s for phase in plan.phases] == [7, 7, 7]
+    assert plan.cycle_s == sum(phase.green_s for phase in plan.phases) + 12
+
+
+def test_five_phase_floor_bumps_a_45_s_free_cycle_to_55_s():
+    # Y = .005 -> Webster C = 35 / (1 - .005) = 35.2 -> clamped to 45 s, but
+    # five single-approach phases need 5 * (7 + 4) = 55 s. G = 55 - 20 = 35 s,
+    # so every phase gets exactly the 7 s minimum green.
+    plan = webster_phases([0.001] * 5, config)
+
+    assert plan.cycle_s == 55
+    assert [phase.green_s for phase in plan.phases] == [7, 7, 7, 7, 7]
+
+
+def test_a_starved_phase_is_lifted_to_the_minimum_green():
+    # Operator 90 s: Y = .701, L = 12 s, G = 78 s.
+    # g1 = round(78 * .400 / .701) = round(44.51) = 45
+    # g2 = round(78 * .300 / .701) = round(33.38) = 33
+    # g3 = round(78 * .001 / .701) = round(0.11)  = 0
+    # Σg = 78, no residual; g3 is lifted to 7 s and the busiest phase pays:
+    # g1 = 45 - 7 = 38. Final 38 + 33 + 7 + 12 = 90 s.
+    plan = webster_phases([0.400, 0.300, 0.001], config, fixed_cycle_s=90)
+
+    assert plan.cycle_s == 90
+    assert [phase.green_s for phase in plan.phases] == [38, 33, 7]
+
+
+def test_saturated_k_phase_demand_raises():
+    # Y = .50 + .48 = .98 >= FREE_CYCLE_MAX_Y = .97: no useful free cycle.
+    with pytest.raises(WebsterUnsatError) as excinfo:
+        webster_phases([0.50, 0.48], config)
+    assert "saturated" in str(excinfo.value)
+
+    # An operator cycle allows up to Y = 1.0 exclusive: .97 still splits.
+    plan = webster_phases([0.50, 0.47], config, fixed_cycle_s=120)
+    assert plan.cycle_s == 120
+    assert plan.cycle_source == "operator"
+
+    # Y = 1.0 -> demand exceeds capacity at any cycle length.
+    with pytest.raises(WebsterUnsatError):
+        webster_phases([0.50, 0.50], config, fixed_cycle_s=120)
+
+
+def test_operator_cycle_below_the_phase_floor_raises():
+    # Three phases need 3 * (7 + 3 + 1) = 33 s. A 20 s operator cycle is inside
+    # the stand-in 15..240 s bounds but cannot fit three green+clearance pairs.
+    tight_cfg = SimpleNamespace(
+        YELLOW_S=3.0,
+        ALL_RED_S=1.0,
+        MIN_GREEN_S=7,
+        MIN_CYCLE_S=15,
+        MAX_CYCLE_S=240,
+    )
+    with pytest.raises(WebsterUnsatError) as excinfo:
+        webster_phases([0.20, 0.10, 0.10], tight_cfg, fixed_cycle_s=20)
+    assert "too short for 3 single-approach phases" in str(excinfo.value)
+
+
+def test_operator_cycle_outside_the_allowed_range_is_a_caller_error():
+    # Never clamped silently: out of range is a ValueError, as for two phases.
+    with pytest.raises(ValueError) as excinfo:
+        webster_phases([0.20, 0.10], config, fixed_cycle_s=300)
+    assert "outside the allowed" in str(excinfo.value)
+
+
+def test_more_phases_than_the_max_cycle_can_serve_is_refused():
+    # 22 phases need 22 * (7 + 4) = 242 s > MAX_CYCLE_S = 240 s: this junction
+    # cannot be served one approach per phase (merged phases are future work).
+    with pytest.raises(ValueError) as excinfo:
+        webster_phases([0.01] * 22, config)
+    assert "MAX_CYCLE_S" in str(excinfo.value)
+
+
+def test_empty_phase_list_zero_demand_and_name_mismatch_are_rejected():
+    with pytest.raises(ValueError) as excinfo:
+        webster_phases([], config)
+    assert "at least one phase" in str(excinfo.value)
+
+    # Y = 0: nothing to split, so no plan is invented.
+    with pytest.raises(ValueError) as excinfo:
+        webster_phases([0.0, 0.0, 0.0], config)
+    assert "nothing to split" in str(excinfo.value)
+
+    with pytest.raises(ValueError) as excinfo:
+        webster_phases([0.2, 0.1], config, names=["Only one"])
+    assert "one name" in str(excinfo.value)
+
+
+def test_phase_y_for_plan_uses_each_approachs_own_demand_and_lanes():
+    # 900 PCU/h over 2 lanes = 450 PCU/h/lane -> 450 / 1800 = 0.25
+    # 300 PCU/h over 1 lane  = 300 PCU/h/lane -> 300 / 1800 = 0.16667
+    ratios = phase_y_for_plan(
+        {"201": 900, "202": 300}, {"201": 2, "202": 1}, ["201", "202"]
+    )
+    assert ratios == pytest.approx([0.25, 300 / 1800])
+
+    # Edge cases, all without inventing demand:
+    # - no counts for the edge -> 0.0
+    # - no lane count -> treated as one lane: 1800 / 1800 = 1.0
+    # - a phase with no edge yet (None) -> 0.0
+    # - no phases -> no ratios
+    assert phase_y_for_plan({}, {}, ["201"]) == [0.0]
+    assert phase_y_for_plan({"201": 1800}, {}, ["201"]) == pytest.approx([1.0])
+    assert phase_y_for_plan({"201": 900}, {"201": 2}, [None]) == [0.0]
+    assert phase_y_for_plan({}, {}, []) == []
+
+    # Pure: the mappings are not modified.
+    pcu = {"201": 900}
+    lanes = {"201": 2}
+    phase_y_for_plan(pcu, lanes, ["201"])
+    assert pcu == {"201": 900}
+    assert lanes == {"201": 2}

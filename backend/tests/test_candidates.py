@@ -124,8 +124,8 @@ def test_validate_plan_flags_short_greens_and_out_of_range_cycle():
     short_green = replace(
         base,
         phases=[
-            TimingPhase(street="NS", green_s=config.MIN_GREEN_S - 1),
-            TimingPhase(street="EW", green_s=14),
+            TimingPhase(name="NS", green_s=config.MIN_GREEN_S - 1),
+            TimingPhase(name="EW", green_s=14),
         ],
     )
     errors = validate_plan(short_green, config)

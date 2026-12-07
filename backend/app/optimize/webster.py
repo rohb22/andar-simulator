@@ -1,31 +1,55 @@
-"""Webster two-phase baseline (docs/tasks/phase-2.md Task 2.6).
+"""Webster baselines: legacy two-phase, plus the K single-approach phases.
 
-Given measured demand in PCU/h per approach and the lane count per approach,
-this module computes a two-phase (North-South vs East-West) fixed-time plan:
+Two things live here:
 
-* the flow ratios ``y = q / (lanes * saturation_flow)`` per street, summed into
+* ``webster_two_phase`` — the original two-phase (North-South vs East-West)
+  baseline of docs/tasks/phase-2.md Task 2.6. It is kept unchanged as the
+  legacy plan shape and is still tested; the optimizer stops using it in
+  addendum Task P.4.
+* ``webster_phases`` — the addendum (Task P.2) K-phase plan: **one
+  single-approach phase per green**, each phase's demand taken from its own
+  approach. ``phase_y_for_plan`` builds the per-phase flow ratios from
+  PCU/h by edge and lane counts.
+
+Both share the same Webster physics:
+
+* the flow ratios ``y = q / (lanes * saturation_flow)`` per phase, summed into
   the intersection flow ratio ``Y``;
-* lost time ``L`` = two clearance intervals (yellow + all-red), because a
-  two-phase plan interchanges twice per cycle;
+* lost time ``L`` = one clearance interval (yellow + all-red) per interchange,
+  so ``L = 2 × (YELLOW_S + ALL_RED_S)`` for the two-phase plan and
+  ``L = K × (YELLOW_S + ALL_RED_S)`` for a K-phase plan;
 * the Webster optimum cycle ``C = (1.5 L + 5) / (1 - Y)``, clamped to
   ``[MIN_CYCLE_S, MAX_CYCLE_S]``; or an **operator-fixed** cycle, which is used
   as given and never recomputed (ANDAR operators often fix the cycle at the
   junction and only need the split), marked ``cycle_source="operator"``;
-* the green split proportional to the street flow ratios, with a minimum-green
-  floor applied to both phases (the other side is recomputed so the cycle stays
+* the green split proportional to the per-phase flow ratios, with a
+  minimum-green floor (the other phases are recomputed so the cycle stays
   consistent with the requested ``C``).
+
+The K-phase plan also has a **feasibility floor** on the cycle:
+``min_cycle = K × (MIN_GREEN_S + YELLOW_S + ALL_RED_S)``. A single-approach
+phase serves one approach, so each of the K phases needs its own minimum green
+*and* its own clearance interval before the next approach can move; below that
+cycle the phases cannot all get a usable green. The floor is applied to a free
+Webster cycle (``C = max(C, min_cycle)``); an operator-set cycle is never
+silently raised — a cycle shorter than the floor is refused, exactly as the
+two-phase code refuses a cycle too short for two minimum greens
+(``WebsterUnsatError``).
 
 Model assumptions (the tasks that own each number record them in
 ``docs/assumptions.md``):
 
-* Two phases only; left turns are ``"permitted"`` — they clear inside the
-  through green and yield to opposing traffic (no protected left phase). That
-  is the only plan shape Task 2.6 asks for.
+* One approach green at a time (addendum C1): safety by construction, at the
+  cost of capacity — each phase gets ~cycle/K instead of ~cycle/2.
+* Left turns are ``"permitted"`` in the phase record; single-approach phases
+  have no opposing green to yield to (addendum C1). ``movements`` is filled
+  from the stored phase plan in Task P.4; the Webster plan itself does not know
+  the junction's connections, so it carries an empty list.
 * Saturation flow and PCU weights come from ``app.vehicle_params`` and are still
   GUESS values, so Webster output is an *estimate* until those are cited.
-* ``lanes_by_approach`` is the full approach width (left + through + right
-  lanes) and every lane is assumed to discharge at the saturation flow — no
-  lane-use penalties.
+* ``lanes_by_approach`` / ``lanes_by_edge`` is the full approach width (left +
+  through + right lanes) and every lane is assumed to discharge at the
+  saturation flow — no lane-use penalties.
 
 A saturated intersection (``Y`` at or above the limit below) raises
 ``WebsterUnsatError``: the caller (optimizer, Task 2.13) clamps the cycle to
@@ -33,7 +57,7 @@ A saturated intersection (``Y`` at or above the limit below) raises
 plan for demand it cannot serve.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.vehicle_params import PCU, SATURATION_FLOW_VPH_PER_LANE
 
@@ -55,27 +79,46 @@ EW_APPROACHES = ("E", "W")
 
 
 class WebsterUnsatError(Exception):
-    """Demand cannot be served by a two-phase plan (see the module docstring)."""
+    """Demand cannot be served by the plan (see the module docstring)."""
 
 
 @dataclass
 class TimingPhase:
-    """One green phase: ``street`` holds green for ``green_s`` seconds."""
+    """One green phase: ``name`` holds green for ``green_s`` seconds.
 
-    street: str
+    Shape per ``docs/api.md`` `Phase` (addendum P.2): ``name`` (the approach
+    label, or ``"Phase n"`` while unnamed), ``green_s``, ``left_turns`` and
+    ``movements`` (``[[from_edge, to_edge], ...]``, all from one approach;
+    filled from the stored phase plan in Task P.4, empty here because Webster
+    only sees flow ratios).
+    """
+
+    name: str
     green_s: int
-    # Both streets keep permissive left turns during their own green; a
-    # two-phase plan has no protected left phase.
+    # A single-approach green has no opposing green movement, so its turns
+    # (including lefts) cannot conflict (docs/assumptions.md C1).
     left_turns: str = "permitted"
+    movements: list[list[str]] = field(default_factory=list)
+
+    @property
+    def street(self) -> str:
+        """Legacy alias for the two-phase ``"NS"``/``"EW"`` phase id.
+
+        The two-phase consumers (candidates, TLS writer, plan text) still
+        address phases by street; Task P.4 moves them to the named phase model.
+        """
+        return self.name
 
 
 @dataclass
 class TimingPlan:
-    """A two-phase fixed-time plan; the `docs/api.md` ``TimingPlan`` schema.
+    """A fixed-time plan; the `docs/api.md` ``TimingPlan`` schema.
 
-    ``cycle_source`` is ``"webster"`` when the cycle came from the formula and
-    ``"operator"`` when a human fixed it and only the split was computed. Later
-    tasks (candidates, TLS writer, plan text) import this class from here.
+    ``phases`` is ordered: two phases (NS, EW) from ``webster_two_phase`` or K
+    single-approach phases from ``webster_phases``. ``cycle_source`` is
+    ``"webster"`` when the cycle came from the formula and ``"operator"`` when
+    a human fixed it and only the split was computed. Later tasks (candidates,
+    TLS writer, plan text) import this class from here.
     """
 
     cycle_s: int
@@ -245,8 +288,218 @@ def webster_two_phase(
         yellow_s=cfg.YELLOW_S,
         all_red_s=cfg.ALL_RED_S,
         phases=[
-            TimingPhase(street="NS", green_s=g_ns),
-            TimingPhase(street="EW", green_s=g_ew),
+            TimingPhase(name="NS", green_s=g_ns),
+            TimingPhase(name="EW", green_s=g_ew),
+        ],
+        min_green_s=min_green,
+        max_cycle_s=int(cfg.MAX_CYCLE_S),
+    )
+
+
+# --- K single-approach phases (addendum Task P.2) ---------------------------
+
+# Default phase names until the operator names them (Task P.5 editor).
+DEFAULT_PHASE_NAME = "Phase {index}"
+
+
+def phase_y_for_plan(
+    pcu_by_edge: dict[str, float],
+    lanes_by_edge: dict[str, int],
+    phase_edges: list[str | None],
+) -> list[float]:
+    """Flow ratio ``y = q / (lanes * saturation_flow)`` for each phase's edge.
+
+    ``phase_edges`` is one approach edge id per phase, in plan order (Task P.4
+    builds it from the stored phase plan via the approach→edge map). A phase
+    with no edge yet (``None``), or an edge absent from either mapping, gets
+    ``0.0`` — no demand, so no invented green share. A missing/zero lane count
+    is treated as one lane (``max(lanes, 1)``) rather than raising: a phase
+    whose approach has no lane count still has to be split, and the plan's
+    minimum-green floor keeps it usable. Pure: the inputs are not modified.
+    """
+    ratios: list[float] = []
+    for edge in phase_edges:
+        if edge is None:
+            ratios.append(0.0)
+            continue
+        pcu = float(pcu_by_edge.get(edge) or 0.0)
+        lanes = max(float(lanes_by_edge.get(edge) or 0), 1.0)
+        ratios.append(pcu / lanes / SATURATION_FLOW_VPH_PER_LANE)
+    return ratios
+
+
+def _split_greens(
+    phase_y: list[float], green_total: int, min_green: int
+) -> list[int]:
+    """Split ``green_total`` over the phases by their flow ratios.
+
+    Rounds each share (``round(G * y_i / Y)``), gives the rounding residual to
+    the busiest phase (first one on a tie) so the seconds add back up exactly,
+    then lifts any phase below ``min_green`` and takes the lift back from the
+    phases above the floor, busiest first. The total is preserved, so
+    ``sum(greens) == green_total`` always.
+    """
+    flow_ratio = sum(phase_y)
+    greens = [int(round(green_total * y / flow_ratio)) for y in phase_y]
+
+    residual = green_total - sum(greens)
+    if residual:
+        busiest = max(range(len(phase_y)), key=lambda index: (phase_y[index], -index))
+        greens[busiest] += residual
+
+    below = [index for index, green in enumerate(greens) if green < min_green]
+    if below:
+        lift = sum(min_green - greens[index] for index in below)
+        for index in below:
+            greens[index] = min_green
+        # The floor bump is paid for by the phases that have green to spare,
+        # busiest first. `lift` can always be paid: the cycle floor guarantees
+        # sum(greens) - K * min_green >= 0 (see webster_phases).
+        for index in sorted(range(len(greens)), key=lambda i: (-greens[i], i)):
+            if lift <= 0:
+                break
+            if index in below:
+                continue
+            spare = greens[index] - min_green
+            take = min(lift, spare)
+            greens[index] -= take
+            lift -= take
+
+    return greens
+
+
+def webster_phases(
+    phase_y: list[float],
+    cfg,
+    fixed_cycle_s: int | None = None,
+    names: list[str] | None = None,
+) -> TimingPlan:
+    """Compute the K-phase cycle and green split (addendum Task P.2).
+
+    ``phase_y`` holds one flow ratio per phase, in plan order (see
+    ``phase_y_for_plan``). ``cfg`` is the ``app.config`` module (or a stand-in
+    exposing ``YELLOW_S``, ``ALL_RED_S``, ``MIN_GREEN_S``, ``MIN_CYCLE_S`` and
+    ``MAX_CYCLE_S``), so tests can exercise constraint edges.
+
+    With ``K = len(phase_y)``:
+
+    * ``L = K × (YELLOW_S + ALL_RED_S)`` — a K-phase plan interchanges K times
+      per cycle, once per approach;
+    * ``Y = Σ phase_y``; a free cycle raises ``WebsterUnsatError`` when
+      ``Y >= 0.97`` (no useful delay minimum) and an operator cycle when
+      ``Y >= 1.0`` (demand exceeds capacity), as in the two-phase baseline;
+    * free cycle ``C = (1.5 L + 5) / (1 - Y)`` clamped to
+      ``[MIN_CYCLE_S, MAX_CYCLE_S]``; an operator cycle is used exactly and an
+      out-of-range one is a caller error (``ValueError``, never clamped);
+    * ``C = max(C, K × (MIN_GREEN_S + YELLOW_S + ALL_RED_S))`` — each
+      single-approach phase needs a minimum green plus its own clearance, so a
+      shorter cycle cannot serve K phases. An operator cycle below that floor
+      is refused (``WebsterUnsatError``), never silently raised;
+    * ``g_i = round(G × phase_y_i / Y)`` with ``G = C - L``, floored at
+      ``MIN_GREEN_S`` (the phases above the floor pay for the lift, so the
+      cycle stays exactly ``C``).
+
+    ``names`` must match ``phase_y`` in length; it defaults to
+    ``"Phase 1"…"Phase K"`` until the operator names the phases. The phases are
+    returned with ``left_turns="permitted"`` and empty ``movements`` (Task P.4
+    fills the movements from the stored phase plan).
+    """
+    y_values = [float(y) for y in phase_y]
+    phase_count = len(y_values)
+    if phase_count < 1:
+        raise ValueError(
+            "a phase plan needs at least one phase (got an empty phase list)"
+        )
+    if any(y < 0 for y in y_values):
+        raise ValueError(f"phase flow ratios cannot be negative: {y_values!r}")
+    if names is None:
+        names = [
+            DEFAULT_PHASE_NAME.format(index=index + 1)
+            for index in range(phase_count)
+        ]
+    elif len(names) != phase_count:
+        raise ValueError(
+            f"{len(names)} phase names for {phase_count} phases — every phase "
+            "needs exactly one name"
+        )
+
+    flow_ratio = sum(y_values)
+
+    if fixed_cycle_s is None:
+        if flow_ratio >= FREE_CYCLE_MAX_Y:
+            raise WebsterUnsatError(
+                f"total flow ratio Y = {flow_ratio:.3f} is at or above "
+                f"{FREE_CYCLE_MAX_Y}: the intersection is saturated, so a "
+                "free-cycle Webster plan cannot serve this demand (clamp the "
+                "cycle to MAX_CYCLE_S and report it as saturated)"
+            )
+    elif flow_ratio >= FIXED_CYCLE_MAX_Y:
+        raise WebsterUnsatError(
+            f"total flow ratio Y = {flow_ratio:.3f} is at or above "
+            f"{FIXED_CYCLE_MAX_Y}: demand exceeds capacity, so no green split "
+            f"of a {fixed_cycle_s} s cycle can clear it"
+        )
+
+    # Lost time per cycle: one interchange (yellow + all-red) per phase.
+    lost_s = phase_count * (cfg.YELLOW_S + cfg.ALL_RED_S)
+    # Whole seconds, so the returned greens always add back up to the cycle.
+    lost_int = int(round(lost_s))
+
+    min_green = int(cfg.MIN_GREEN_S)
+    # Each single-approach phase needs its own minimum green and clearance, so
+    # K phases need at least this cycle (docs/assumptions.md C1).
+    min_cycle_s = phase_count * min_green + lost_int
+    if min_cycle_s > cfg.MAX_CYCLE_S:
+        raise ValueError(
+            f"{phase_count} single-approach phases need a cycle of at least "
+            f"{min_cycle_s} s, more than MAX_CYCLE_S = {cfg.MAX_CYCLE_S} s — "
+            "this junction cannot be served one approach per phase"
+        )
+
+    if fixed_cycle_s is None:
+        # Webster: C = (1.5 L + 5) / (1 - Y), clamped to the allowed range.
+        raw_cycle = (1.5 * lost_s + 5) / (1 - flow_ratio)
+        cycle_s = int(
+            round(min(max(raw_cycle, cfg.MIN_CYCLE_S), cfg.MAX_CYCLE_S))
+        )
+        cycle_source = "webster"
+    else:
+        if not (cfg.MIN_CYCLE_S <= fixed_cycle_s <= cfg.MAX_CYCLE_S):
+            raise ValueError(
+                f"operator cycle {fixed_cycle_s} s is outside the allowed "
+                f"range {cfg.MIN_CYCLE_S}-{cfg.MAX_CYCLE_S} s"
+            )
+        cycle_s = int(fixed_cycle_s)
+        cycle_source = "operator"
+
+    if cycle_s < min_cycle_s:
+        if cycle_source == "operator":
+            raise WebsterUnsatError(
+                f"operator cycle {cycle_s} s is too short for {phase_count} "
+                f"single-approach phases plus clearance (needs at least "
+                f"{min_cycle_s} s: {phase_count} × ({min_green} s minimum "
+                "green + yellow + all-red))"
+            )
+        # Free cycle: raise it to the K-phase feasibility floor. This is a
+        # geometric floor (K greens + K clearances), not a demand claim.
+        cycle_s = min_cycle_s
+
+    green_total = cycle_s - lost_int
+    if flow_ratio <= 0:
+        raise ValueError(
+            "total flow ratio Y is 0: no demand on any phase, nothing to split"
+        )
+
+    greens = _split_greens(y_values, green_total, min_green)
+
+    return TimingPlan(
+        cycle_s=sum(greens) + lost_int,
+        cycle_source=cycle_source,
+        yellow_s=cfg.YELLOW_S,
+        all_red_s=cfg.ALL_RED_S,
+        phases=[
+            TimingPhase(name=names[index], green_s=greens[index])
+            for index in range(phase_count)
         ],
         min_green_s=min_green,
         max_cycle_s=int(cfg.MAX_CYCLE_S),

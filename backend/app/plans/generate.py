@@ -292,11 +292,19 @@ def _plan_dict(plan) -> dict:
 
 
 def _greens(plan: dict) -> dict[str, int]:
-    """Green seconds per street; a plan without both phases is a caller bug."""
+    """Green seconds per street; a plan without both phases is a caller bug.
+
+    Accepts both phase shapes: the current one names the phase (``name``) and
+    the pre-P.2 shape called it ``street``, so results stored before the
+    single-approach phases still render their plan text.
+    """
     greens: dict[str, int] = {}
     for phase in plan["phases"]:
         phase = _phase_dict(phase)
-        greens[phase["street"]] = int(phase["green_s"])
+        name = phase.get("name")
+        if name is None:
+            name = phase["street"]
+        greens[name] = int(phase["green_s"])
     missing = [street for street in _STREET_NAMES if street not in greens]
     if missing:
         raise KeyError(
