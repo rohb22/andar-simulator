@@ -29,14 +29,12 @@ import {
 import type { DemandSummary, Job } from '../api/types'
 import ErrorNote from '../components/ErrorNote'
 import ResultsView from '../components/ResultsView'
+import { isJobActive, pollJob } from '../lib/jobPoll'
 import { parseCycleInput, periodOptions } from '../lib/runView'
 
 interface RunPageProps {
   projectId: string
 }
-
-/** Poll interval required by Task 4.6. */
-const POLL_MS = 2000
 
 export default function RunPage({ projectId }: RunPageProps) {
   const [demand, setDemand] = useState<DemandSummary | null>(null)
@@ -84,30 +82,32 @@ export default function RunPage({ projectId }: RunPageProps) {
     }
   }, [projectId])
 
-  // Poll the job every 2 s until it is done or failed. `job.id`/`status` are
-  // the deps, so a step/progress update does not reset the timer.
+  // Poll the job every 2 s until it is done or failed (the state machine is
+  // `lib/jobPoll.ts`, unit-tested). Only the id and status are dependencies, so
+  // a step/progress update does not restart the loop; a status change does,
+  // which is what stops it at `done`/`failed`.
+  const jobId = job?.id ?? null
+  const jobStatus = job?.status ?? null
+
   useEffect(() => {
-    if (job === null) return
-    if (job.status !== 'queued' && job.status !== 'running') return
+    if (jobId === null || !isJobActive(jobStatus)) return
     if (pollError !== null) return
 
-    const jobId = job.id
     let cancelled = false
-    const timer = window.setInterval(() => {
-      getJob(jobId)
-        .then((next) => {
-          if (!cancelled) setJob(next)
-        })
-        .catch((cause: unknown) => {
-          if (!cancelled) setPollError(cause)
-        })
-    }, POLL_MS)
+
+    pollJob(jobId, getJob, {
+      cancelled: () => cancelled,
+      onUpdate: (next) => {
+        if (!cancelled) setJob(next)
+      },
+    }).catch((cause: unknown) => {
+      if (!cancelled) setPollError(cause)
+    })
 
     return () => {
       cancelled = true
-      window.clearInterval(timer)
     }
-  }, [job?.id, job?.status, pollError])
+  }, [jobId, jobStatus, pollError])
 
   const options = useMemo(() => periodOptions(demand), [demand])
   const cycle = parseCycleInput(cycleText)
