@@ -26,6 +26,7 @@ import {
 import { getProject, switchJunction } from './api/client'
 import type { JunctionCandidate, Project } from './api/types'
 import ErrorNote from './components/ErrorNote'
+import NetworkPage from './pages/NetworkPage'
 import ProjectCreate from './pages/ProjectCreate'
 import ProjectList from './pages/ProjectList'
 
@@ -70,17 +71,6 @@ function TabPlaceholder({
       <p className="muted">Placeholder — arrives in {task}.</p>
       {children}
     </section>
-  )
-}
-
-function NetworkTab() {
-  return (
-    <TabPlaceholder title="Network" task="Tasks 4.3–4.4">
-      <p>
-        The network viewer (junction dots, edge polylines, N/E/S/W approach
-        labels) and the five-operation editor will render here.
-      </p>
-    </TabPlaceholder>
   )
 }
 
@@ -284,7 +274,12 @@ function ProjectPage() {
         ))}
       </div>
 
-      {activeTab === 'network' ? <NetworkTab /> : null}
+      {activeTab === 'network' ? (
+        <NetworkPage
+          projectId={projectId}
+          targetJunctionId={project?.junction_id ?? null}
+        />
+      ) : null}
       {activeTab === 'demand' ? <DemandTab /> : null}
       {activeTab === 'run' ? <RunTab /> : null}
       {activeTab === 'plans' ? <PlansTab /> : null}
