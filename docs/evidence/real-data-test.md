@@ -28,13 +28,21 @@ AM demand 3 444 veh (2 h), PM 3 251; midday/night `no_data`.
 
 | Period | Plan | Delay before → after | Throughput | Served | GEH |
 |---|---|---|---|---|---|
-| AM | N 13 s / E 21 s / S 19 s, cycle 65 s | 64.8 → **136.8 s** | 1401 → 1169 vph | 585/787 (74 %) | does_not_match (67 % under 5) |
-| PM | N 18 / E 17 / S 18, cycle 65 s | 72.0 → **143.1 s** | 1348 → 1200 vph | 600/804 (75 %) | does_not_match (83 % under 5) |
+| AM | N 13 s / E 21 s / S 19 s, cycle 65 s | **28.2** → **136.8 s** | 1107 → 1169 vph | 585/787 (74 %) | does_not_match (67 % under 5) |
+| PM | N 18 / E 17 / S 18, cycle 65 s | **44.7** → **143.1 s** | 1080 → 1200 vph | 600/804 (75 %) | does_not_match (83 % under 5) |
 
-0 teleports, 0 collisions, 253 s wall. The tool reports the loss honestly, but
-it has nothing better to offer: **single-approach phases split opposing
-directions of the SAME street into separate phases** (N alone, then S alone),
-doubling main-street red time. The real field controller groups them.
+Baseline line (default mode `unregulated`):
+`Compared with: unregulated junction (no signal or officer)` — the earlier run
+compared against the imported TLS program (64.8 s baseline); the honest
+do-nothing baseline lowers it to 28.2 s, and the single-direction rotation is
+even further from being useful.
+
+0 teleports, 0 collisions. The tool reports the loss honestly, but it has
+nothing better to offer: **single-approach phases split opposing directions of
+the SAME street into separate phases** (N alone, then S alone), adding red time
+to both. The real field controller groups them — and, per the policy decision,
+groups are not offered (they require enforcing "no turn", impossible in PH
+practice).
 
 Field log at J6: phases split ~equal thirds (~1 250 / 1 350 / 1 000 s per hour).
 
@@ -59,7 +67,9 @@ control."* PM similar (Y = 1.71, Charoen Rat busiest).
 
 Bangrak, AM and PM: **keep current** — *"Not recommended here — the current
 control performs better at these volumes. Keep the current arrangement."*
-The verdict also becomes the final line of the printed plan.
+Baseline: *"unregulated junction (no signal or officer)"* (default mode).
+The verdict and the comparison basis are the final two lines of the printed
+plan.
 
 ## Conclusion (product decision)
 
