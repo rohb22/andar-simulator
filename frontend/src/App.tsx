@@ -20,7 +20,6 @@ import { useEffect, useState } from 'react'
 import {
   BrowserRouter,
   Link,
-  NavLink,
   Route,
   Routes,
   useLocation,
@@ -31,11 +30,13 @@ import {
 
 import { getProject, switchJunction } from './api/client'
 import type { JunctionCandidate, Project } from './api/types'
+import { AppFooter, AppNav } from './components/AppChrome'
 import ConfirmDelete from './components/ConfirmDelete'
 import ErrorNote from './components/ErrorNote'
 import { DemoProvider, useDemoMode } from './demo/DemoProvider'
 import DemoList, { DemoBlocked, DemoProjectPage } from './pages/DemoList'
 import DemandPage from './pages/DemandPage'
+import HelpPage from './pages/HelpPage'
 import NetworkPage from './pages/NetworkPage'
 import PlansPage from './pages/PlansPage'
 import ProjectCreate from './pages/ProjectCreate'
@@ -324,24 +325,13 @@ function AppShell() {
 
   return (
     <main>
-      <header className="app-nav">
-        <Link className="brand" to="/">
-          <span className="brand-mark" aria-hidden="true">A</span>
-          <span>
-            <strong>ANDAR</strong>
-            <small>Intersection planner</small>
-          </span>
-        </Link>
-        <nav aria-label="Main navigation">
-          <NavLink to="/" end>Projects</NavLink>
-          <NavLink className="nav-create" to="/new">New project</NavLink>
-        </nav>
-      </header>
+      <AppNav />
 
       {state === 'offline' ? <OfflineBanner /> : null}
 
       {state === 'checking' ? (
         <Routes>
+          <Route path="/help" element={<HelpPage />} />
           <Route path="/demo/:slug" element={<DemoProjectPage />} />
           <Route path="*" element={<CheckingBackend />} />
         </Routes>
@@ -349,6 +339,7 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<ProjectList />} />
           <Route path="/new" element={<ProjectCreate />} />
+          <Route path="/help" element={<HelpPage />} />
           <Route path="/p/:id" element={<ProjectPage />} />
           <Route path="/demo/:slug" element={<DemoProjectPage />} />
           <Route path="*" element={<NotFound />} />
@@ -356,6 +347,7 @@ function AppShell() {
       ) : (
         <Routes>
           <Route path="/" element={<DemoList />} />
+          <Route path="/help" element={<HelpPage />} />
           <Route
             path="/new"
             element={<DemoBlocked action="create a project" />}
@@ -369,12 +361,7 @@ function AppShell() {
         </Routes>
       )}
 
-      <footer className="app-footer">
-        <p>
-          ANDAR results are simulated estimates. Validate every change on site
-          before implementation.
-        </p>
-      </footer>
+      <AppFooter />
     </main>
   )
 }

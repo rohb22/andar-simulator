@@ -1,6 +1,11 @@
 import type { PlanOutput } from '../api/types'
 import { ROTATION_HOLD_TEXT, rotationStepText } from '../lib/phaseView'
-import { planWhyText, timingBadge, verdictBanner } from '../lib/plansView'
+import {
+  planWhyText,
+  rotationClock,
+  timingBadge,
+  verdictBanner,
+} from '../lib/plansView'
 
 function wholeSeconds(value: number): string {
   return String(Math.round(value))
@@ -17,6 +22,7 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
   const readyForTrial = scoreImproved && validated
   const clearance = plan.plan.yellow_s + plan.plan.all_red_s
   const endTime = plan.window.split('-')[1] ?? plan.window
+  const clocks = rotationClock(plan.window, plan.plan.phases, clearance)
   const badge = timingBadge(plan.constraints)
   const why = planWhyText(plan.text)
   const verdict = verdictBanner(plan.recommendation)
@@ -69,24 +75,36 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
           </div>
 
           <div className="enforcer-sequence">
-            {plan.plan.phases.map((phase, index) => (
-              <div className="rotation-stage" key={`${phase.name}:${index}`}>
-                <div className="enforcer-step">
-                  <span className="step-number">{index + 1}</span>
-                  <div className="step-action">
-                    <span className="action-label move-label">MOVE</span>
-                    <strong>{rotationStepText(phase)}</strong>
-                    <small>{ROTATION_HOLD_TEXT}</small>
+            {plan.plan.phases.map((phase, index) => {
+              const clock = clocks?.[index] ?? null
+              return (
+                <div className="rotation-stage" key={`${phase.name}:${index}`}>
+                  <div className="enforcer-step">
+                    <span className="step-number">{index + 1}</span>
+                    <div className="step-action">
+                      <span className="action-label move-label">MOVE</span>
+                      <strong>{rotationStepText(phase)}</strong>
+                      <small>{ROTATION_HOLD_TEXT}</small>
+                    </div>
+                    <div className="step-timing">
+                      <strong className="step-timer">
+                        {wholeSeconds(phase.green_s)} sec
+                      </strong>
+                      {clock === null ? null : (
+                        <small className="step-clock">
+                          {clock.start} → {clock.end}
+                        </small>
+                      )}
+                    </div>
                   </div>
-                  <strong className="step-timer">{wholeSeconds(phase.green_s)} sec</strong>
+                  <div className="clearance-row">
+                    <span className="clearance-dot" aria-hidden="true" />
+                    <span><strong>CLEAR</strong> · Stop everyone and clear the intersection</span>
+                    <strong>{wholeSeconds(clearance)} sec</strong>
+                  </div>
                 </div>
-                <div className="clearance-row">
-                  <span className="clearance-dot" aria-hidden="true" />
-                  <span><strong>CLEAR</strong> · Stop everyone and clear the intersection</span>
-                  <strong>{wholeSeconds(clearance)} sec</strong>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
 
           <div className="rotation-repeat">

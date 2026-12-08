@@ -59,6 +59,54 @@ export function planCards(plans: ReadonlyArray<PlanOutput>): PlanOutput[] {
     .map((entry) => entry.plan)
 }
 
+// --- Rotation clock ----------------------------------------------------------
+
+export interface RotationClockStep {
+  /** Clock time the green starts, e.g. `"07:00:00"`. */
+  start: string
+  /** Clock time the green ends, e.g. `"07:00:13"`. */
+  end: string
+}
+
+/** `HH:MM:SS` for seconds after midnight, wrapped back into a day. */
+function clockLabel(totalSeconds: number): string {
+  const secondsInDay = ((Math.round(totalSeconds) % 86400) + 86400) % 86400
+  const hours = Math.floor(secondsInDay / 3600)
+  const minutes = Math.floor((secondsInDay % 3600) / 60)
+  const seconds = secondsInDay % 60
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+}
+
+/**
+ * The clock interval of every MOVE row, counted from the period's start.
+ *
+ * Each green begins after the previous phase's green AND clearance, so the
+ * rows line up with a timer a traffic enforcer actually runs. Labels wrap at
+ * midnight for the night period (`22:00-06:00`), and an unreadable window
+ * returns `null` so the card shows no clock rather than a guessed one. The
+ * window's end is not used: the card already says "Repeat from step 1".
+ */
+export function rotationClock(
+  window: string,
+  phases: ReadonlyArray<{ green_s: number }>,
+  clearanceSeconds: number,
+): RotationClockStep[] | null {
+  const startMinute = windowStartMinute(window)
+  if (startMinute === null) return null
+
+  const clearance = Math.round(clearanceSeconds)
+  let cursor = startMinute * 60
+
+  return phases.map((phase) => {
+    const start = cursor
+    cursor += Math.round(phase.green_s)
+    const end = cursor
+    cursor += clearance
+    return { start: clockLabel(start), end: clockLabel(end) }
+  })
+}
+
 // --- Kind badge --------------------------------------------------------------
 
 /** The `PlanOutput.kind` literals as the card badge shows them. */

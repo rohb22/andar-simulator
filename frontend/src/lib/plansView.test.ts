@@ -14,6 +14,7 @@ import {
   improvementRows,
   planCards,
   planWhyText,
+  rotationClock,
   timingBadge,
   verdictBanner,
 } from './plansView'
@@ -106,6 +107,36 @@ it('keeps the API order for equal windows and puts an unparseable window last', 
 
 it('returns no cards for no plans', () => {
   expect(planCards([])).toEqual([])
+})
+
+// --- rotationClock -----------------------------------------------------------
+
+it('prints hand-computed clock times for each move from a 07:00 start', () => {
+  expect(
+    rotationClock('07:00-09:00', [{ green_s: 13 }, { green_s: 16 }], 4),
+  ).toEqual([
+    { start: '07:00:00', end: '07:00:13' },
+    { start: '07:00:17', end: '07:00:33' },
+  ])
+})
+
+it('starts a 22:00-06:00 window at 22:00 and keeps counting', () => {
+  expect(
+    rotationClock('22:00-06:00', [{ green_s: 40 }, { green_s: 30 }], 5),
+  ).toEqual([
+    { start: '22:00:00', end: '22:00:40' },
+    { start: '22:00:45', end: '22:01:15' },
+  ])
+})
+
+it('wraps clock labels at midnight for a late window', () => {
+  expect(rotationClock('23:59-06:00', [{ green_s: 120 }], 5)).toEqual([
+    { start: '23:59:00', end: '00:01:00' },
+  ])
+})
+
+it('returns no clock times for an unreadable window', () => {
+  expect(rotationClock('not a window', [{ green_s: 30 }], 4)).toBeNull()
 })
 
 // --- badgeLabel --------------------------------------------------------------

@@ -169,6 +169,12 @@ export default function ProjectCreate() {
         </section>
 
         <ErrorNote error={error} title="Could not create the project" />
+        {error !== null ? (
+          <p className="field-help">
+            Need the map file? See{' '}
+            <Link to="/help">Help → Getting the map data</Link>.
+          </p>
+        ) : null}
 
         <div className="submit-row form-submit">
           <button type="submit" disabled={!canSubmit} aria-busy={submitting}>
