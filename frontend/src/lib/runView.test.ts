@@ -12,7 +12,9 @@ import {
   cycleLine,
   gehBadge,
   metricsRows,
+  optimizeRequest,
   parseCycleInput,
+  parseMinHoldInput,
   periodOptions,
   type MetricSide,
 } from './runView'
@@ -98,6 +100,56 @@ it('sends a whole positive cycle and rejects malformed input', () => {
   )
   expect(parseCycleInput('0').error).toBe('cycle must be greater than 0 s')
   expect(parseCycleInput('-5').error).toBe('cycle must be greater than 0 s')
+})
+
+// --- parseMinHoldInput -------------------------------------------------------
+
+it('accepts a hold inside 7..40 s and a blank default', () => {
+  expect(parseMinHoldInput('')).toEqual({ value: null, error: null })
+  expect(parseMinHoldInput('10')).toEqual({ value: 10, error: null })
+  expect(parseMinHoldInput(' 40 ')).toEqual({ value: 40, error: null })
+  expect(parseMinHoldInput('7')).toEqual({ value: 7, error: null })
+})
+
+it('refuses a hold outside the field range instead of clamping it', () => {
+  expect(parseMinHoldInput('6').error).toBe(
+    'minimum hold must be between 7 and 40 seconds',
+  )
+  expect(parseMinHoldInput('41').error).toBe(
+    'minimum hold must be between 7 and 40 seconds',
+  )
+  expect(parseMinHoldInput('abc').error).toBe(
+    'minimum hold must be a number of seconds',
+  )
+  expect(parseMinHoldInput('12.5').error).toBe(
+    'minimum hold must be a whole number of seconds',
+  )
+})
+
+// --- optimizeRequest ---------------------------------------------------------
+
+it('sends the minimum hold and the fixed cycle on optimize', () => {
+  expect(
+    optimizeRequest(
+      'am_peak',
+      { value: 180, error: null },
+      { value: 20, error: null },
+    ),
+  ).toEqual({
+    periods: ['am_peak'],
+    min_hold_s: 20,
+    period_cycles: { am_peak: 180 },
+  })
+})
+
+it('omits blank inputs so the backend defaults apply', () => {
+  expect(
+    optimizeRequest(
+      'am_peak',
+      { value: null, error: null },
+      { value: null, error: null },
+    ),
+  ).toEqual({ periods: ['am_peak'] })
 })
 
 // --- barData -----------------------------------------------------------------

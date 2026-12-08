@@ -12,9 +12,13 @@
  *
  * The optional cycle input is the ANDAR operator workflow: leave it blank and
  * Webster chooses; type a number (e.g. 180) and the backend keeps that cycle
- * and only splits it across phases by demand. It is sent per period via
- * `period_cycles`, never clamped client-side — an out-of-bounds value must come
- * back from the API as a verbatim `400` (AGENTS.md §14: no silent fallbacks).
+ * and only splits it across phases by demand. The minimum-hold input is the
+ * other half of that workflow: how long each direction is held (7–40 s,
+ * default 10 s), so a low-demand plan grows its cycle instead of asking an
+ * enforcer for an unusable 7 s hold. Both are sent per period via
+ * `optimizeRequest`, never clamped client-side — an out-of-bounds value must
+ * come back from the API as a verbatim `400` (AGENTS.md §14: no silent
+ * fallbacks).
  */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -30,7 +34,14 @@ import type { DemandSummary, Job } from '../api/types'
 import ErrorNote from '../components/ErrorNote'
 import ResultsView from '../components/ResultsView'
 import { isJobActive, pollJob } from '../lib/jobPoll'
-import { parseCycleInput, periodOptions } from '../lib/runView'
+import {
+  MAX_CYCLE_S,
+  MIN_HOLD_RANGE_S,
+  optimizeRequest,
+  parseCycleInput,
+  parseMinHoldInput,
+  periodOptions,
+} from '../lib/runView'
 
 interface RunPageProps {
   projectId: string
@@ -43,6 +54,7 @@ export default function RunPage({ projectId }: RunPageProps) {
 
   const [selected, setSelected] = useState<string>('')
   const [cycleText, setCycleText] = useState('')
+  const [minHoldText, setMinHoldText] = useState(String(MIN_HOLD_RANGE_S.default))
 
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<unknown>(null)
@@ -59,6 +71,7 @@ export default function RunPage({ projectId }: RunPageProps) {
     setDemandError(null)
     setSelected('')
     setCycleText('')
+    setMinHoldText(String(MIN_HOLD_RANGE_S.default))
     setJob(null)
     setStartError(null)
     setPollError(null)
@@ -111,6 +124,7 @@ export default function RunPage({ projectId }: RunPageProps) {
 
   const options = useMemo(() => periodOptions(demand), [demand])
   const cycle = parseCycleInput(cycleText)
+  const minHold = parseMinHoldInput(minHoldText)
   const running = job !== null && (job.status === 'queued' || job.status === 'running')
   const busy = starting || running
 
@@ -119,7 +133,9 @@ export default function RunPage({ projectId }: RunPageProps) {
 
   async function start(kind: 'simulate' | 'optimize') {
     if (selected === '' || busy) return
-    if (kind === 'optimize' && cycle.error !== null) return
+    if (kind === 'optimize' && (cycle.error !== null || minHold.error !== null)) {
+      return
+    }
 
     setStarting(true)
     setStartError(null)
@@ -130,12 +146,7 @@ export default function RunPage({ projectId }: RunPageProps) {
       const created =
         kind === 'simulate'
           ? await simulate(projectId, { period_id: selected, scenario: 'before' })
-          : await optimize(projectId, {
-              periods: [selected],
-              ...(cycle.value === null
-                ? {}
-                : { period_cycles: { [selected]: cycle.value } }),
-            })
+          : await optimize(projectId, optimizeRequest(selected, cycle, minHold))
       setJob(created)
     } catch (cause) {
       setStartError(cause)
@@ -230,28 +241,69 @@ export default function RunPage({ projectId }: RunPageProps) {
           <section className="run-controls" aria-label="Run controls">
             <details className="inline-details">
               <summary>Advanced timing option</summary>
+
               <div className="editor-field cycle-field">
-              <label htmlFor="run-cycle">Use a specific signal cycle</label>
-              <input
-                id="run-cycle"
-                type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
-                placeholder="Leave blank for automatic"
-                value={cycleText}
-                disabled={busy}
-                onChange={(event) => setCycleText(event.target.value)}
-              />
-              <p className="muted">
-                Optional, in seconds. Leave blank to let ANDAR calculate a
-                suitable cycle. This only affects the recommended plan.
-              </p>
-              {cycle.error !== null ? (
-                <p className="warning" role="alert">
-                  {cycle.error}
+                <label htmlFor="run-min-hold">Minimum hold (seconds)</label>
+                <input
+                  id="run-min-hold"
+                  type="number"
+                  min={MIN_HOLD_RANGE_S.min}
+                  max={MIN_HOLD_RANGE_S.max}
+                  step={1}
+                  inputMode="numeric"
+                  value={minHoldText}
+                  disabled={busy}
+                  onChange={(event) => setMinHoldText(event.target.value)}
+                  aria-describedby="run-min-hold-help"
+                />
+                <p className="muted" id="run-min-hold-help">
+                  How long each direction is held. Raise it if local practice
+                  needs longer holds.
                 </p>
-              ) : null}
+                {minHold.error !== null ? (
+                  <p className="warning" role="alert">
+                    {minHold.error}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="editor-field cycle-field">
+                <label htmlFor="run-max-cycle">Maximum cycle (seconds)</label>
+                <input
+                  id="run-max-cycle"
+                  type="number"
+                  value={MAX_CYCLE_S}
+                  readOnly
+                  disabled
+                  aria-describedby="run-max-cycle-help"
+                />
+                <p className="muted" id="run-max-cycle-help">
+                  The longest rotation this tool allows.
+                </p>
+              </div>
+
+              <div className="editor-field cycle-field">
+                <label htmlFor="run-cycle">Fixed cycle (seconds)</label>
+                <input
+                  id="run-cycle"
+                  type="number"
+                  min={1}
+                  step={1}
+                  inputMode="numeric"
+                  placeholder="Leave blank for automatic"
+                  value={cycleText}
+                  disabled={busy}
+                  onChange={(event) => setCycleText(event.target.value)}
+                />
+                <p className="muted">
+                  Optional. Leave blank to let ANDAR calculate a suitable cycle.
+                  This only affects the recommended plan.
+                </p>
+                {cycle.error !== null ? (
+                  <p className="warning" role="alert">
+                    {cycle.error}
+                  </p>
+                ) : null}
               </div>
             </details>
 
@@ -274,7 +326,12 @@ export default function RunPage({ projectId }: RunPageProps) {
               <button
                 type="button"
                 onClick={() => void start('optimize')}
-                disabled={selected === '' || busy || cycle.error !== null}
+                disabled={
+                  selected === '' ||
+                  busy ||
+                  cycle.error !== null ||
+                  minHold.error !== null
+                }
               >
                 Find a better plan
               </button>

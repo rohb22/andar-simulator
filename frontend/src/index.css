@@ -2247,6 +2247,26 @@ body {
   font-size: 1rem;
 }
 
+.cycle-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.cycle-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-why {
+  margin: -8px 0 18px;
+  color: #3d4b60;
+  font-weight: 600;
+}
+
 .field-callout {
   display: flex;
   margin-bottom: 14px;

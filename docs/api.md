@@ -435,6 +435,11 @@ Each raw per-period result (additive, persisted with the job and served by
 `"phases": [{"name", "movements"}]` — the phase plan the split was built from,
 in the same order as `plan.phases`: the stored `net/phases.json` when present,
 otherwise the per-approach default from `GET /phases`.
+It also carries `"constraints": TimingConstraints` (above) and its plan text
+gains a `Why:` line naming the bound that shaped the cycle ("Short cycles keep
+delay low at this traffic volume.", "Minimum hold 20 s applied — the cycle grew
+to fit it.", "Fixed cycle 180 s applied."). Older stored results have neither,
+and the plan text then has no `Why:` line.
 
 ### GET /jobs/{job_id}
 `200` → Job (lifecycle above) · `404`

@@ -33,6 +33,7 @@ import type {
   SimulateResult,
 } from '../api/types'
 import { assumptionValueText } from '../lib/demandView'
+import { planWhyText, timingBadge } from '../lib/plansView'
 import {
   barData,
   candidateRows,
@@ -326,6 +327,8 @@ function PeriodResult({ period }: { period: PlanOutput }) {
     (bar) => bar.before_range !== null || bar.after_range !== null,
   )
   const improved = period.after.score < period.before.score
+  const badge = timingBadge(period.constraints)
+  const why = planWhyText(period.text)
 
   return (
     <article className="card result-period" aria-label={period.period_label}>
@@ -356,7 +359,13 @@ function PeriodResult({ period }: { period: PlanOutput }) {
 
       <details className="result-details">
         <summary>View charts and technical details</summary>
-        <p><strong>{cycleLine(period.plan)}</strong></p>
+        <p className="cycle-summary">
+          <strong>{cycleLine(period.plan)}</strong>
+          {badge === null ? null : (
+            <span className={badge.className}>{badge.text}</span>
+          )}
+        </p>
+        {why === null ? null : <p className="plan-why">{why}</p>}
         <section className="result-section" aria-label="Before and after">
           <div className="chart-grid">
             {bars.map((bar) => <MetricChart key={bar.key} bar={bar} />)}

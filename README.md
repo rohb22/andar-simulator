@@ -95,7 +95,13 @@ CSVs demonstrate the simple input formats: `demand_simple.csv`
 per approach) — for simple data every inferred dimension (turn split,
 vehicle classes, approach split) is labeled and printed, never silent.
 Add `--cycle 180` to honor an operator-set cycle time exactly and only
-split it by demand. Periods with no data are refused, never filled.
+split it by demand. Add `--min-hold 20` to floor every phase green at 20 s
+(allowed 7-40; default 10): a low-demand plan then grows its cycle to fit K
+holds plus clearance instead of asking an enforcer for a 7 s hold. The printed
+`Bounds:` line and each plan's `Why:` sentence say which bound shaped the
+result; an out-of-range hold or a hold that cannot fit the phase count inside
+the cycle is refused with a plain error, never silently clamped. Periods with
+no data are refused, never filled.
 
 Run the tests with:
 

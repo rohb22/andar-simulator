@@ -21,6 +21,7 @@ import type {
   GehLevel,
   GehReport,
   Metrics,
+  OptimizeRequest,
   TimingPlan,
 } from '../api/types'
 import { formatChip } from './demandView'
@@ -66,7 +67,7 @@ export function periodOptions(demand: DemandSummary | null): PeriodOption[] {
   })
 }
 
-// --- Cycle input -------------------------------------------------------------
+// --- Cycle and hold inputs ---------------------------------------------------
 
 export interface CycleInput {
   /** The cycle in seconds to send, or null when Webster should choose. */
@@ -98,6 +99,77 @@ export function parseCycleInput(raw: string): CycleInput {
     return { value: null, error: 'cycle must be greater than 0 s' }
   }
   return { value: number, error: null }
+}
+
+// --- Minimum hold input ------------------------------------------------------
+
+/**
+ * The backend's field floor and allowed range for a phase hold (config
+ * MIN_HOLD_S / MIN_HOLD_MIN / MIN_HOLD_MAX). The UI needs the same numbers to
+ * label its default and refuse an impossible form value before sending; the
+ * API still validates, so a mismatch can never be silently accepted.
+ */
+export const MIN_HOLD_RANGE_S = { min: 7, max: 40, default: 10 } as const
+
+/** The backend's longest allowed rotation (config MAX_CYCLE_S), shown as a limit. */
+export const MAX_CYCLE_S = 240
+
+export interface MinHoldInput {
+  /** The hold to send, or null when the backend default should apply. */
+  value: number | null
+  /** A plain-language reason the input cannot be sent; null when usable. */
+  error: string | null
+}
+
+/**
+ * Parse the optional minimum-hold input.
+ *
+ * Blank = the backend's 10 s default (`null`, no error). A whole number inside
+ * 7..40 is sent as is. Anything else is refused in the form with a plain
+ * reason: the backend would answer `400 VALIDATION` anyway, and a silently
+ * clamped hold would change who is credited with the plan's timing.
+ */
+export function parseMinHoldInput(raw: string): MinHoldInput {
+  const text = raw.trim()
+  if (text === '') return { value: null, error: null }
+
+  const number = Number(text)
+  if (!Number.isFinite(number)) {
+    return { value: null, error: 'minimum hold must be a number of seconds' }
+  }
+  if (!Number.isInteger(number)) {
+    return {
+      value: null,
+      error: 'minimum hold must be a whole number of seconds',
+    }
+  }
+  if (number < MIN_HOLD_RANGE_S.min || number > MIN_HOLD_RANGE_S.max) {
+    return {
+      value: null,
+      error: `minimum hold must be between ${MIN_HOLD_RANGE_S.min} and ${MIN_HOLD_RANGE_S.max} seconds`,
+    }
+  }
+  return { value: number, error: null }
+}
+
+/**
+ * The `POST /optimize` body for one period: the selected period, the optional
+ * fixed cycle, and the optional minimum hold. Empty inputs are omitted so the
+ * backend's own defaults apply (10 s hold, Webster's cycle), never re-sent here
+ * as if the browser had chosen them.
+ */
+export function optimizeRequest(
+  periodId: string,
+  cycle: CycleInput,
+  minHold: MinHoldInput,
+): OptimizeRequest {
+  return {
+    periods: [periodId],
+    ...(minHold.value === null ? {} : { min_hold_s: minHold.value }),
+    ...(cycle.value === null
+      ? {}
+      : { period_cycles: { [periodId]: cycle.value } }),
+  }
 }
 
 // --- Before/after bars -------------------------------------------------------

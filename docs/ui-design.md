@@ -56,3 +56,24 @@ phase. The rotation must become:
 
 `runView.ts` has the other `.street` usage (line ~326) — update it the same
 way. Do not reintroduce a two-street abstraction in the UI.
+
+## Operator timing clamps (advanced timing option)
+
+Under **Step 3 → Advanced timing option**, three ordinary labeled fields, in
+this order and wording:
+
+1. **Minimum hold (seconds)** — 7–40, default 10; helper "How long each
+   direction is held. Raise it if local practice needs longer holds."
+2. **Maximum cycle (seconds)** — 240, shown as the tool's limit (read-only).
+3. **Fixed cycle (seconds)** — optional; blank lets ANDAR choose.
+
+Never clamp a form value in the browser: an out-of-range hold or cycle is
+refused with the backend's plain message.
+
+Next to a plan's cycle, a small badge names the bound that shaped it:
+**"Optimal for these counts"**, **"Minimum hold 20 s applied"**,
+**"Fixed cycle 180 s"** or **"Maximum cycle 240 s applied"** (use a quiet
+`.badge muted` for the first, `.badge warning` for a clamp). Directly under it,
+render the backend's own `Why:` sentence byte-exact — it is already product
+copy, so do not reword or recompose it. A stored result that predates the
+`constraints` field shows no badge and no sentence rather than inventing one.

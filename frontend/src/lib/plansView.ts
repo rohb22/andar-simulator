@@ -15,6 +15,7 @@ import type {
   Improvement,
   PlanKind,
   PlanOutput,
+  TimingConstraints,
   TimingPlan,
 } from '../api/types'
 
@@ -108,6 +109,64 @@ export function assumedLines(assumptions: ReadonlyArray<Assumption>): string[] {
   return assumptions.map(
     (assumption) => `ASSUMED — ${assumption.kind}: ${assumption.detail}`,
   )
+}
+
+// --- Timing-constraint badge -------------------------------------------------
+
+export interface TimingBadge {
+  /** Chip classes, shared with the other small badges. */
+  className: string
+  /** Product wording, e.g. "Minimum hold 20 s applied". */
+  text: string
+}
+
+/**
+ * The badge shown next to a plan's cycle: which bound shaped it, in product
+ * words rather than the API's literals.
+ *
+ * A result stored before operator clamps existed carries no `constraints`;
+ * that returns `null` so the card shows nothing instead of claiming an
+ * "optimal" plan the backend never called optimal.
+ */
+export function timingBadge(
+  constraints: TimingConstraints | undefined,
+): TimingBadge | null {
+  if (constraints === undefined) return null
+
+  if (constraints.binding.includes('fixed_cycle') && constraints.fixed_cycle_s !== null) {
+    return {
+      className: 'badge warning',
+      text: `Fixed cycle ${constraints.fixed_cycle_s} s`,
+    }
+  }
+  if (constraints.binding.includes('min_hold')) {
+    return {
+      className: 'badge warning',
+      text: `Minimum hold ${constraints.min_hold_s} s applied`,
+    }
+  }
+  if (constraints.binding.includes('max_cycle')) {
+    return {
+      className: 'badge warning',
+      text: `Maximum cycle ${constraints.max_cycle_s} s applied`,
+    }
+  }
+  return { className: 'badge muted', text: 'Optimal for these counts' }
+}
+
+/**
+ * The backend's own `Why:` sentence, or `null` when the plan text has none.
+ *
+ * The plan text is the human-executable recommendation (AGENTS.md §9), so the
+ * sentence is returned verbatim — no rewording, no recomposition. A result
+ * stored before operator clamps existed has no `Why:` line and shows none.
+ */
+export function planWhyText(text: string): string | null {
+  const line = text
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .find((entry) => entry.startsWith('Why:'))
+  return line ?? null
 }
 
 // --- Improvement deltas ------------------------------------------------------

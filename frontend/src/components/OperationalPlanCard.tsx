@@ -1,5 +1,6 @@
 import type { PlanOutput } from '../api/types'
 import { ROTATION_HOLD_TEXT, rotationStepText } from '../lib/phaseView'
+import { planWhyText, timingBadge } from '../lib/plansView'
 
 function wholeSeconds(value: number): string {
   return String(Math.round(value))
@@ -16,6 +17,8 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
   const readyForTrial = scoreImproved && validated
   const clearance = plan.plan.yellow_s + plan.plan.all_red_s
   const endTime = plan.window.split('-')[1] ?? plan.window
+  const badge = timingBadge(plan.constraints)
+  const why = planWhyText(plan.text)
 
   return (
     <article className="operational-plan-card" aria-label={plan.period_label}>
@@ -24,8 +27,15 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
           <h3>{plan.period_label}</h3>
           <span className="plan-time">{plan.window}</span>
         </div>
-        <strong className="cycle-total">{wholeSeconds(plan.plan.cycle_s)} sec rotation</strong>
+        <div className="cycle-line">
+          <strong className="cycle-total">{wholeSeconds(plan.plan.cycle_s)} sec rotation</strong>
+          {badge === null ? null : (
+            <span className={badge.className}>{badge.text}</span>
+          )}
+        </div>
       </header>
+
+      {why === null ? null : <p className="plan-why">{why}</p>}
 
       <div className="field-callout">
         <strong>Follow this rotation</strong>

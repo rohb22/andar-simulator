@@ -473,6 +473,17 @@ export interface TimingPlan {
 
 export type PlanKind = 'signalized' | 'enforcer'
 
+/** The operator clamps that shaped a plan (`optimize` result, additive). */
+export interface TimingConstraints {
+  /** The hold used: max(configured minimum green, requested hold), seconds. */
+  min_hold_s: number
+  max_cycle_s: number
+  /** The operator's fixed cycle, or null when Webster chose the cycle. */
+  fixed_cycle_s: number | null
+  /** Bounds that actually shaped the chosen plan; empty = Webster optimum. */
+  binding: Array<'min_hold' | 'max_cycle' | 'fixed_cycle'>
+}
+
 export type DemandBasis = 'observed (full)' | 'observed totals + assumed splits'
 
 export interface Improvement {
@@ -487,6 +498,11 @@ export interface PlanOutput {
   window: string
   kind: PlanKind
   plan: TimingPlan
+  /**
+   * additive: which bound shaped the cycle and the values used. Absent on
+   * results stored before operator timing clamps existed.
+   */
+  constraints?: TimingConstraints
   /** Human-executable plan text; rendered verbatim, never reworded. */
   text: string
   before: Metrics
@@ -557,6 +573,11 @@ export interface OptimizeRequest {
   cycle_s?: number
   /** Overrides `cycle_s` per period. */
   period_cycles?: Record<string, number>
+  /**
+   * Minimum seconds each direction is held, 7..40 (backend default 10). Out of
+   * range is a verbatim `400 VALIDATION`, never clamped client-side.
+   */
+  min_hold_s?: number
 }
 
 export interface SkippedPeriod {

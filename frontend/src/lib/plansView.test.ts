@@ -12,6 +12,8 @@ import {
   cycleChip,
   improvementRows,
   planCards,
+  planWhyText,
+  timingBadge,
 } from './plansView'
 
 // Expected strings and order are written out by hand from docs/api.md,
@@ -125,6 +127,73 @@ it('labels a Webster cycle plainly, never as operator-set', () => {
   expect(chip.text).toBe('webster')
   expect(chip.className).not.toContain('warning')
   expect(chip.text).not.toContain('operator-set')
+})
+
+// --- timingBadge -------------------------------------------------------------
+
+it('says the plan is optimal when no operator clamp binds', () => {
+  expect(
+    timingBadge({
+      min_hold_s: 10,
+      max_cycle_s: 240,
+      fixed_cycle_s: null,
+      binding: [],
+    }),
+  ).toEqual({ className: 'badge muted', text: 'Optimal for these counts' })
+})
+
+it('names the minimum hold, a fixed cycle and the maximum cycle', () => {
+  expect(
+    timingBadge({
+      min_hold_s: 20,
+      max_cycle_s: 240,
+      fixed_cycle_s: null,
+      binding: ['min_hold'],
+    })?.text,
+  ).toBe('Minimum hold 20 s applied')
+
+  expect(
+    timingBadge({
+      min_hold_s: 10,
+      max_cycle_s: 240,
+      fixed_cycle_s: 180,
+      binding: ['fixed_cycle'],
+    })?.text,
+  ).toBe('Fixed cycle 180 s')
+
+  expect(
+    timingBadge({
+      min_hold_s: 10,
+      max_cycle_s: 240,
+      fixed_cycle_s: null,
+      binding: ['max_cycle'],
+    })?.text,
+  ).toBe('Maximum cycle 240 s applied')
+})
+
+it('shows no badge for a stored result with no constraints', () => {
+  expect(timingBadge(undefined)).toBeNull()
+})
+
+// --- planWhyText -------------------------------------------------------------
+
+it('passes the backend Why sentence through verbatim', () => {
+  const text = [
+    'Intersection: Fixture crossing',
+    'Period: 07:00-09:00 (AM Peak)',
+    '  Phase 1: Hold Northbound 26 seconds (all turns allowed)',
+    '  Cycle: 96 seconds + 4 seconds clearance per change',
+    '  Why: Minimum hold 20 s applied — the cycle grew to fit it.',
+    'Expected: avg delay 38s -> 24s (simulated)',
+  ].join('\n')
+
+  expect(planWhyText(text)).toBe(
+    'Why: Minimum hold 20 s applied — the cycle grew to fit it.',
+  )
+})
+
+it('returns no Why sentence for a plan text without one', () => {
+  expect(planWhyText('Intersection: Fixture\nPeriod: 07:00-09:00 (AM Peak)')).toBeNull()
 })
 
 // --- assumedLines ------------------------------------------------------------
