@@ -49,16 +49,32 @@ Field log at J6: phases split ~equal thirds (~1 250 / 1 350 / 1 000 s per hour).
 4. GEH compared arm names vs edge ids → false `does_not_match` — curated arm
    names are the canonical keys (`18d3d73`).
 
+## Final verdicts (after verdict-first, commit c60dc64)
+
+Sathon-Surasak, AM: **not feasible** — *"This junction cannot be run one
+direction at a time at these volumes: total Y = 1.95 (Surasak Road 0.81,
+Charoen Rat Road 0.63, Sathon Road (south) 0.26, Sathon Road (north) 0.25).
+Options: add a lane on Surasak Road, divert some traffic, or keep the current
+control."* PM similar (Y = 1.71, Charoen Rat busiest).
+
+Bangrak, AM and PM: **keep current** — *"Not recommended here — the current
+control performs better at these volumes. Keep the current arrangement."*
+The verdict also becomes the final line of the printed plan.
+
 ## Conclusion (product decision)
 
 - The pipeline is real-data-ready: counts accepted with the field's own street
   names, real gaps become `no_data`, infeasible volumes are refused with plain
-  reasons, and every assumption is labelled.
+  reasons and per-arm overload facts, every assumption is labelled, and plans
+  carry their verdict.
 - Single-approach phasing is safe but **not usable as the only control model**
   at realistic volumes: it splits the same street's opposing traffic and
   measurably worsens delay (Bangrak: 65 → 137 s; Sathon: mathematically
-  infeasible, Y = 1.945).
-- Needed: **operator-defined phase groups** (merge phases, e.g. hold N+S
-  together, then E) with conflict checks, keeping single-approach as the safe
-  default. Then the optimizer can reproduce field-style plans and become
-  genuinely useful at busy junctions.
+  infeasible, Y = 1.95).
+- **Grouped (multi-approach) phases are deliberately NOT supported** (human
+  decision 2026-12-08, recorded in assumptions C1): a group phase requires
+  "go but don't turn", which is not enforceable in PH field practice. The
+  product's correct answer for such junctions is the red verdict above —
+  name the overload, suggest capacity, or keep the current control.
+- Thus the product optimizes every junction where "one direction at a time"
+  is workable, and gives a defensible answer everywhere else.
