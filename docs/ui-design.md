@@ -90,3 +90,21 @@ Next to a plan's cycle, a small badge names the bound that shaped it:
 render the backend's own `Why:` sentence byte-exact — it is already product
 copy, so do not reword or recompose it. A stored result that predates the
 `constraints` field shows no badge and no sentence rather than inventing one.
+
+## Explicit comparison baseline (`Compared with: …`)
+
+At the top of **Step 3 → Advanced timing option**, a **Current arrangement**
+radio group says what the recommended plan is compared with:
+
+1. **Unregulated (default — no signal or officer)** — the default; the request
+   omits `baseline` and the server default applies.
+2. **As imported with the map** — sends `baseline: {mode: "imported"}`.
+3. **Enter current timing…** — sends `baseline: {mode: "entered", greens:
+   [...]}`; one numeric green per derived phase name (`GET /phases`, in plan
+   order), plus the computed cycle ("greens + 4 seconds clearance per change").
+   Never pad, clamp, or guess a green.
+
+Results and plan cards show **`Compared with: <description>`** above the verdict
+banner, built from the result's `baseline.description` (backend product copy,
+verbatim). The plan `text` already carries the same line after `Expected:` — do
+not duplicate or rewrite it. A stored result without `baseline` shows no line.

@@ -10,6 +10,7 @@ import type {
 import {
   assumedLines,
   badgeLabel,
+  comparedWithText,
   cycleChip,
   improvementRows,
   planCards,
@@ -322,4 +323,38 @@ it('prints a zero delta as a plain zero', () => {
       throughput_delta_vph: 0,
     }).map((row) => row.value),
   ).toEqual(['0 s', '0 veh', '0 vph'])
+})
+
+// --- comparedWithText --------------------------------------------------------
+
+it('names the comparison baseline with the backend description verbatim', () => {
+  expect(
+    comparedWithText({
+      mode: 'unregulated',
+      description: 'unregulated junction (no signal or officer)',
+      cycle_s: null,
+      phases: [],
+    }),
+  ).toBe('Compared with: unregulated junction (no signal or officer)')
+
+  expect(
+    comparedWithText({
+      mode: 'entered',
+      description: 'your entered current plan (cycle 78 s — Northbound 40 s)',
+      cycle_s: 78,
+      phases: [{ name: 'Northbound', green_s: 40 }],
+    }),
+  ).toBe('Compared with: your entered current plan (cycle 78 s — Northbound 40 s)')
+})
+
+it('shows no compared line for a stored result without a baseline', () => {
+  expect(comparedWithText(undefined)).toBeNull()
+  expect(
+    comparedWithText({
+      mode: 'imported',
+      description: '   ',
+      cycle_s: null,
+      phases: [],
+    }),
+  ).toBeNull()
 })

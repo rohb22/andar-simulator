@@ -81,8 +81,9 @@ Outputs land in `--out` (default `data\tmp\run1`):
 .venv\Scripts\python.exe scripts\optimize_headless.py --osm backend\tests\fixtures\crossing.osm.xml --csv backend\tests\fixtures\counts_full.csv --out data\tmp\opt1
 ```
 
-For each time-of-day period with data: evaluates the "before" scenario (the
-imported network as-is), splits the cycle across the project's **phase plan**
+For each time-of-day period with data: evaluates the **comparison baseline**
+(default `unregulated` — no signal or officer; the report prints a
+`Compared with:` line) then splits the cycle across the project's **phase plan**
 (one phase per approach, from `net/phases.json` or the per-approach default;
 addendum P.1/P.4) with Webster's K-phase split, searches bounded cycle/split
 candidates scored by real SUMO runs across fixed seeds, and prints before/after
@@ -95,7 +96,12 @@ CSVs demonstrate the simple input formats: `demand_simple.csv`
 per approach) — for simple data every inferred dimension (turn split,
 vehicle classes, approach split) is labeled and printed, never silent.
 Add `--cycle 180` to honor an operator-set cycle time exactly and only
-split it by demand. Add `--min-hold 20` to floor every phase green at 20 s
+split it by demand. `--baseline imported` compares with the network exactly as
+imported (an existing signal keeps its own program); `--baseline entered
+--baseline-greens 40 30 20 10` compares with your current greens, one per phase
+in the phase plan's order (1-120 s each; the cycle is greens plus clearance).
+The default is `--baseline unregulated` whatever the map says the junction is.
+Add `--min-hold 20` to floor every phase green at 20 s
 (allowed 7-40; default 10): a low-demand plan then grows its cycle to fit K
 holds plus clearance instead of asking an enforcer for a 7 s hold. The printed
 `Bounds:` line and each plan's `Why:` sentence say which bound shaped the

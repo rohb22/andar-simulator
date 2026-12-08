@@ -2267,6 +2267,40 @@ body {
   font-weight: 600;
 }
 
+/* --- Explicit comparison baseline -----------------------------------------
+   "Compared with: …" names what "current" meant for the comparison, above the
+   verdict. The sentence is the backend's product copy, verbatim. */
+
+.compared-with {
+  margin: 0 0 12px;
+  color: #3d4b60;
+  font-weight: 600;
+}
+
+.baseline-choice {
+  margin: 0 0 18px;
+  padding: 0;
+  border: 0;
+}
+
+.baseline-choice legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.baseline-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.baseline-greens {
+  margin-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+
 /* --- Verdict-first recommendation banners ---------------------------------
    Green = use this rotation, amber = keep the current control, red = the
    junction cannot be run one direction at a time. The sentence is the
@@ -2735,6 +2769,10 @@ body {
   .demo-banner strong,
   .demo-note {
     color: #e3b341;
+  }
+
+  .compared-with {
+    color: #e5e7eb;
   }
 
   .verdict-banner p {

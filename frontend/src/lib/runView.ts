@@ -17,6 +17,8 @@
  */
 
 import type {
+  BaselineMode,
+  BaselineRequest,
   DemandSummary,
   GehLevel,
   GehReport,
@@ -154,14 +156,16 @@ export function parseMinHoldInput(raw: string): MinHoldInput {
 
 /**
  * The `POST /optimize` body for one period: the selected period, the optional
- * fixed cycle, and the optional minimum hold. Empty inputs are omitted so the
- * backend's own defaults apply (10 s hold, Webster's cycle), never re-sent here
- * as if the browser had chosen them.
+ * fixed cycle, the optional minimum hold, and the comparison baseline. Empty
+ * inputs are omitted so the backend's own defaults apply (10 s hold, Webster's
+ * cycle, unregulated baseline), never re-sent here as if the browser had chosen
+ * them.
  */
 export function optimizeRequest(
   periodId: string,
   cycle: CycleInput,
   minHold: MinHoldInput,
+  baseline: BaselineRequest | null = null,
 ): OptimizeRequest {
   return {
     periods: [periodId],
@@ -169,7 +173,119 @@ export function optimizeRequest(
     ...(cycle.value === null
       ? {}
       : { period_cycles: { [periodId]: cycle.value } }),
+    ...(baseline === null ? {} : { baseline }),
   }
+}
+
+// --- Comparison baseline -----------------------------------------------------
+
+/**
+ * The three "Current arrangement" choices, in product wording. The backend
+ * default is the first one, so a default request omits the field entirely.
+ */
+export const BASELINE_OPTIONS: ReadonlyArray<{
+  value: BaselineMode
+  label: string
+}> = [
+  {
+    value: 'unregulated',
+    label: 'Unregulated (default — no signal or officer)',
+  },
+  { value: 'imported', label: 'As imported with the map' },
+  { value: 'entered', label: 'Enter current timing…' },
+]
+
+/**
+ * The backend's clearance after every phase change (`config.YELLOW_S` +
+ * `config.ALL_RED_S`). The UI needs it to show the cycle the entered greens
+ * produce; it is labeled as the tool's clearance and never used as a metric.
+ */
+export const CLEARANCE_PER_CHANGE_S = 4
+
+/** The raw form state of the "Current arrangement" choice. */
+export interface BaselineChoice {
+  mode: BaselineMode
+  /** One green input per derived phase, in the phase plan's order (raw text). */
+  greens: string[]
+}
+
+export interface BaselineInput {
+  /** The body field to send, or null to let the server default apply. */
+  request: BaselineRequest | null
+  /** A plain-language reason the choice cannot be sent; null when usable. */
+  error: string | null
+}
+
+/**
+ * Parse the "Current arrangement" choice into the `baseline` request field.
+ *
+ * `unregulated` is the server default, so it sends nothing (`null`): the
+ * browser does not restate a default it could get wrong. `imported` sends only
+ * its mode. `entered` needs one whole, positive green per derived phase; an
+ * empty or incomplete list is refused here with a plain reason (the backend
+ * also answers `400`, so nothing is silently padded or clamped).
+ */
+export function parseBaselineInput(
+  choice: BaselineChoice,
+  phaseCount: number,
+): BaselineInput {
+  if (choice.mode === 'unregulated') return { request: null, error: null }
+  if (choice.mode === 'imported') {
+    return { request: { mode: 'imported' }, error: null }
+  }
+
+  if (phaseCount <= 0) {
+    return {
+      request: null,
+      error:
+        'there are no phases to enter timing for yet — open the phase plan once it has loaded',
+    }
+  }
+  if (choice.greens.length !== phaseCount) {
+    return {
+      request: null,
+      error: `enter one green for each of the ${phaseCount} phases`,
+    }
+  }
+
+  const greens: number[] = []
+  for (const [index, raw] of choice.greens.entries()) {
+    const text = raw.trim()
+    const value = Number(text)
+    if (text === '' || !Number.isFinite(value)) {
+      return {
+        request: null,
+        error: `enter the current green for phase ${index + 1} in seconds`,
+      }
+    }
+    if (!Number.isInteger(value) || value <= 0) {
+      return {
+        request: null,
+        error: `the current green for phase ${index + 1} must be a whole number of seconds greater than 0`,
+      }
+    }
+    greens.push(value)
+  }
+  return { request: { mode: 'entered', greens }, error: null }
+}
+
+/**
+ * The cycle the entered greens produce: every green plus one clearance per
+ * change. `null` when any green is not a usable number, so the form shows no
+ * cycle rather than a made-up one.
+ */
+export function enteredCycleSeconds(greens: string[]): number | null {
+  if (greens.length === 0) return null
+  let total = 0
+  for (const raw of greens) {
+    const text = raw.trim()
+    const value = Number(text)
+    if (text === '' || !Number.isFinite(value) || !Number.isInteger(value) || value <= 0) {
+      return null
+    }
+    total += value + CLEARANCE_PER_CHANGE_S
+  }
+  return total
 }
 
 // --- Before/after bars -------------------------------------------------------

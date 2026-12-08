@@ -140,6 +140,19 @@ class TimingConstraints(BaseModel):
     min_hold_s: int; max_cycle_s: int; fixed_cycle_s: int | None
     binding: list[Literal["min_hold", "max_cycle", "fixed_cycle"]]
 
+class BaselineInfo(BaseModel):
+    # What the recommended plan was compared with ("Compared with: ...").
+    mode: Literal["unregulated", "imported", "entered"]
+    # Finished product copy:
+    #   unregulated: "unregulated junction (no signal or officer)"
+    #   imported:    "signal program imported with the map (cycle 72 s, 3 phase(s))"
+    #                or "priority junction as imported"
+    #   entered:     "your entered current plan (cycle 118 s — Northbound 40 s,
+    #                 Eastbound 30 s, ...)"
+    description: str
+    cycle_s: int | None                       # null when the baseline has no cycle
+    phases: list[dict]                        # [{"name": str, "green_s": int}] — entered only, else []
+
 class Recommendation(BaseModel):
     # One verdict per period, stated before any table. The text is product
     # copy: it is returned verbatim by the UI and closes the plan text.
@@ -160,6 +173,7 @@ class PlanOutput(BaseModel):
     kind: Literal["signalized", "enforcer"]
     plan: TimingPlan
     constraints: TimingConstraints | None    # additive; absent on older stored results
+    baseline: BaselineInfo | None            # additive; what "current" meant
     text: str                                # human-executable plan text
     # additive: the verdict; a result stored before verdicts existed carries
     # none, and the plan text then has no closing Recommendation: line.
@@ -420,12 +434,12 @@ Preconditions: network + demand ready (`409 PRECONDITION` otherwise).
 
 ### POST /projects/{id}/optimize
 Body: `{"periods": ["am_peak", "pm_peak"], "seeds": 3, "cycle_s": 180,
-"period_cycles": {"am_peak": 180, "night": 120}, "min_hold_s": 20}` — all
-optional.
+"period_cycles": {"am_peak": 180, "night": 120}, "min_hold_s": 20,
+"baseline": {"mode": "entered", "greens": [40, 30, 20, 10]}}` — all optional.
 Defaults: **every period in the stored demand summary** — `no_data` periods are
 skipped and listed in `result.skipped_periods`, never simulated with invented
 demand; `seeds` = config default (max 5); cycle chosen by Webster unless set;
-`min_hold_s` = `config.MIN_HOLD_S` (10 s).
+`min_hold_s` = `config.MIN_HOLD_S` (10 s); `baseline.mode` = `"unregulated"`.
 `cycle_s` fixes the cycle for every period in the request; `period_cycles`
 overrides per period — the ANDAR field workflow (the operator sets the cycle,
 e.g. 180 s, and the optimizer splits it across the phase plan's phases by
@@ -438,6 +452,21 @@ clearance)` when demand alone would choose a shorter one. It must be inside
 count inside the requested cycle (or `MAX_CYCLE_S`) is refused with a plain
 `400 VALIDATION` message ("minimum hold X s does not fit K phases within a Y s
 cycle — lower the hold or raise the cycle"). Never silently clamped.
+
+`baseline` is the explicit comparison ("Compared with: …"), so a verdict can
+never say "the current control performs better" without naming what "current"
+was. Modes:
+- `"unregulated"` (default, whatever the map says the junction is): no active
+  control. A `traffic_light` junction is rebuilt as `priority` for this run.
+- `"imported"`: the net exactly as imported (an existing signal keeps its own
+  program).
+- `"entered"`: your current plan — `greens` holds one green per derived phase,
+  in the phase plan's order; each 1–120 s. The count must equal the number of
+  phases (`GET /phases`); a mismatch or an out-of-range green is a plain
+  `400 VALIDATION` ("baseline mode 'entered' needs 4 green durations (one per
+  phase), got 2"). The compared cycle is `sum(greens) + K × (yellow + all-red)`.
+  `greens` with any other mode is also refused. Never silently padded or
+  clamped.
 
 `202` → Job. `result` on done:
 ```json
@@ -465,6 +494,10 @@ gains a `Why:` line naming the bound that shaped the cycle ("Short cycles keep
 delay low at this traffic volume.", "Minimum hold 20 s applied — the cycle grew
 to fit it.", "Fixed cycle 180 s applied."). Older stored results have neither,
 and the plan text then has no `Why:` line.
+It also carries `"baseline": BaselineInfo` (above), and its plan text gains
+`Compared with: <description>` after `Expected:` and before the closing
+`Recommendation:` line. A stored result from before explicit baselines shows no
+such line rather than an invented one.
 
 ### GET /jobs/{job_id}
 `200` → Job (lifecycle above) · `404`

@@ -78,7 +78,8 @@ from app.demand.store import period_for_bin
 from app.optimize.baseline import (
     ENFORCER_LABEL,
     SIGNALIZED_TYPE,
-    before_scenario,
+    Baseline,
+    baseline_scenario,
     candidate_scenario,
 )
 from app.optimize.candidates import generate_candidates
@@ -137,6 +138,7 @@ def optimize_period(
     fixed_cycle_s: int | None = None,
     min_hold_s: int | None = None,
     progress_cb=None,
+    baseline: Baseline | None = None,
 ) -> dict:
     """Optimize one ``config.PERIODS`` entry; return the result dict.
 
@@ -153,6 +155,14 @@ def optimize_period(
     `runner` follows the Task 2.10 contract (``None`` = run SUMO), so tests can
     inject canned metrics. `cache` is the Task 2.11 run cache (``None`` = off).
 
+    `baseline` is the explicit comparison baseline (``None`` = the default,
+    ``Baseline(mode="unregulated")``): ``"unregulated"`` runs the junction with
+    no active control (a mapped signal is rebuilt as ``priority`` in the
+    workdir), ``"imported"`` runs the net as imported, and ``"entered"`` runs
+    the operator's own greens over the derived phases. The result reports the
+    choice in ``baseline`` (``mode``, ``description``, ``cycle_s``,
+    ``phases``), and the plan text gains a ``Compared with:`` line.
+
     The phase plan is read from ``<project>/net/phases.json`` beside the built
     net; with no stored plan the per-approach default is used (addendum P.1).
     Every candidate therefore greens exactly one stored approach per phase.
@@ -165,9 +175,10 @@ def optimize_period(
 
     Returns either ``{"status": "no_data" | "saturated", "message", …}`` or a
     complete result with ``before``, ``after``, ``recommendation``, ``plan``,
-    ``phases``, ``candidates_top10``, ``weights``, ``seeds``, ``validation``,
-    ``demand_basis``, ``assumptions``, ``cycle_source``, ``cache_hits`` and
-    ``wall_time_s``. ``phases`` is the phase plan the split was built from
+    ``phases``, ``baseline``, ``candidates_top10``, ``weights``, ``seeds``,
+    ``validation``, ``demand_basis``, ``assumptions``, ``cycle_source``,
+    ``cache_hits`` and ``wall_time_s``. ``phases`` is the phase plan the split
+    was built from
     (``[{name, movements}]``, in plan order). ``recommendation`` is
     ``{kind, text}`` — ``apply_rotation`` / ``keep_current`` from the two
     measured scores, or ``not_feasible`` (with the capacity facts) when no
@@ -241,12 +252,32 @@ def optimize_period(
     # the observed counts keeps the GEH rescale consistent with the demand rate.
     covered_seconds = _covered_seconds(assigned)
 
-    # 3. The "before" scenario (existing program, or no signal at all).
-    before = before_scenario(net_path, junction_id)
-    _add_vtypes(before, vtypes_path)
+    # 3. The phase plan in force (stored net/phases.json, else the per-approach
+    #    default derived from the curation). Loaded before the baseline run
+    #    because an "entered" baseline lays the operator's greens over exactly
+    #    these phases.
+    phase_plan = _load_phase_plan(net, junction_id, net_path, document)
+
+    # 4. The explicit comparison baseline (default: no active control). The
+    #    result carries what "current" means, so a verdict can never say
+    #    "the current control performs better" without naming it.
+    baseline_request = Baseline() if baseline is None else baseline
+    baseline_scenario_obj, baseline_info = baseline_scenario(
+        net_path,
+        plain_prefix,
+        junction_id,
+        baseline_request,
+        phase_plan,
+        workdir / "baseline",
+    )
+    if baseline_scenario_obj.net_path != net_path:
+        # Rebuilt by netconvert, so it carries a fresh banner; normalise it or
+        # the cache key would change on every period of every run.
+        normalise_net_for_cache(baseline_scenario_obj.net_path)
+    _add_vtypes(baseline_scenario_obj, vtypes_path)
     before_result = _evaluate(
         runner,
-        before,
+        baseline_scenario_obj,
         routes_path,
         seeds,
         cfg,
@@ -257,10 +288,7 @@ def optimize_period(
         approach_names=approach_names,
     )
 
-    # 4. The phase plan in force (stored net/phases.json, else the per-approach
-    #    default derived from the curation) and Webster's K-phase split from
-    #    this period's own demand.
-    phase_plan = _load_phase_plan(net, junction_id, net_path, document)
+    # 5. Webster's K-phase split from this period's own demand.
     webster = _webster_plan(
         net,
         junction_id,
@@ -288,6 +316,7 @@ def optimize_period(
             "demand_basis": _demand_basis(demand_format),
             "assumptions": list(assumptions),
             "phases": _phases_used(phase_plan),
+            "baseline": baseline_info.as_dict(),
             "before": before_result,
             "weights": weights,
             "seeds": seeds,
@@ -374,6 +403,9 @@ def optimize_period(
         "seeds": seeds,
         "before": before_result,
         "after": after,
+        # What "current" means for this comparison, in finished words. Carried
+        # with the numbers so the verdict and the plan text can name it.
+        "baseline": baseline_info.as_dict(),
         # The verdict first: an operator needs to know whether to apply the
         # rotation before reading any table. The same text closes the plan.
         "recommendation": verdict_for_scores(before_result, after),

@@ -80,7 +80,13 @@ from app.optimize.optimizer import (
     optimize_period,
     result_for_json,
 )
-from app.optimize.baseline import before_scenario
+from app.optimize.baseline import (
+    BASELINE_ENTERED,
+    Baseline,
+    baseline_from_request,
+    before_scenario,
+    check_entered_greens,
+)
 from app.plans.generate import OBJECTIVE_TEXT, plans_payload
 from app.sim.curation import (
     arm_token_map,
@@ -132,6 +138,18 @@ class SimulateBody(BaseModel):
     scenario: Literal["before"] | None = None
 
 
+class BaselineBody(BaseModel):
+    """What `POST /optimize` compares the recommended plan with.
+
+    ``mode`` is validated by the endpoint (not a `Literal`) so a bad value gets
+    the shared `400 VALIDATION` envelope with a plain message. ``greens`` is
+    only used by ``"entered"``: one green per derived phase, seconds.
+    """
+
+    mode: str = "unregulated"
+    greens: list[int] | None = None
+
+
 class OptimizeBody(BaseModel):
     """Body of `POST /projects/{id}/optimize`; every field is optional."""
 
@@ -142,6 +160,8 @@ class OptimizeBody(BaseModel):
     # Operator clamp: the shortest hold each phase may get, seconds. Out of
     # config.MIN_HOLD_MIN..MIN_HOLD_MAX is refused with 400, never clamped.
     min_hold_s: int | None = None
+    # Omitted = the server default, "unregulated" (no signal or officer).
+    baseline: BaselineBody | None = None
 
 
 class Job(BaseModel):
@@ -363,6 +383,29 @@ def _hold_checks(
                 f"within a {int(limit)} s cycle — lower the hold or raise the cycle"
             )
     return None
+
+
+def _baseline_checks(
+    body: "BaselineBody | None", phase_count
+) -> tuple[Baseline, str | None]:
+    """The baseline to run, or a plain error message (-> `400 VALIDATION`).
+
+    ``None`` means the server default (`"unregulated"`), so the request need not
+    carry the field. `phase_count` is only called for ``"entered"``, whose greens
+    must match the derived phase plan one for one.
+    """
+    if body is None:
+        return Baseline(), None
+    try:
+        baseline = baseline_from_request(body.mode, body.greens)
+    except ValueError as error:
+        return Baseline(), str(error)
+    if baseline.mode == BASELINE_ENTERED:
+        try:
+            check_entered_greens(baseline, phase_count())
+        except ValueError as error:
+            return Baseline(), str(error)
+    return baseline, None
 
 
 def _seed_checks(seeds: int | None) -> tuple[list[int], str | None]:
@@ -632,6 +675,7 @@ def _build_optimize_fn(
     cycle_s: int | None,
     period_cycles: dict[str, int],
     min_hold_s: int | None = None,
+    baseline: Baseline | None = None,
 ) -> Callable[[job_runner.ProgressCallback], JobResult]:
     """The `POST /optimize` job body: one plan per requested complete period."""
     project_id = project["id"]
@@ -693,6 +737,7 @@ def _build_optimize_fn(
                     fixed_cycle_s=period_cycles.get(period_id, cycle_s),
                     min_hold_s=min_hold_s,
                     progress_cb=period_progress,
+                    baseline=baseline,
                 )
                 raw_results.append(result)
                 if result.get("status") != "complete":
@@ -820,6 +865,11 @@ def optimize_project(project_id: str, body: OptimizeBody):
     seeds, message = _seed_checks(body.seeds)
     if message is not None:
         return _invalid(message)
+    baseline, message = _baseline_checks(
+        body.baseline, lambda: _phase_count(project, project_id)
+    )
+    if message is not None:
+        return _invalid(message)
 
     try:
         job = job_runner.submit_job(
@@ -833,6 +883,7 @@ def optimize_project(project_id: str, body: OptimizeBody):
                 body.cycle_s,
                 period_cycles,
                 body.min_hold_s,
+                baseline,
             ),
         )
     except job_runner.JobConflict as conflict:

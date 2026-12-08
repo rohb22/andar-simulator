@@ -69,6 +69,7 @@ PLAN_OUTPUT_KEYS = {
     "plan",
     "text",
     "recommendation",
+    "baseline",
     "before",
     "after",
     "improvement",
@@ -190,6 +191,13 @@ def _enforcer_result(assumptions: list | None = None) -> dict:
                 "38 -> 24 seconds (simulated)."
             ),
         },
+        # The explicit comparison baseline (default): no signal or officer.
+        "baseline": {
+            "mode": "unregulated",
+            "description": "unregulated junction (no signal or officer)",
+            "cycle_s": None,
+            "phases": [],
+        },
         "plan": _phase_plan(),
         "cycle_source": "webster",
         "validation": {
@@ -259,6 +267,60 @@ def test_enforcer_plan_text_holds_one_approach_per_phase() -> None:
     assert "simulated estimate" in text
     # No assumption block for full-format demand.
     assert "Demand basis" not in text
+
+
+def test_plan_text_names_the_explicit_comparison_baseline() -> None:
+    """Expected, then Compared with, then the closing verdict (product order)."""
+    for result, text in (
+        (_enforcer_result(), enforcer_plan_text(_enforcer_result())),
+        (_signalized_result(), signalized_plan_text(_signalized_result())),
+    ):
+        lines = text.splitlines()
+        assert (
+            "Compared with: unregulated junction (no signal or officer)" in lines
+        )
+        expected = next(
+            index for index, line in enumerate(lines) if line.startswith("Expected:")
+        )
+        compared = lines.index(
+            "Compared with: unregulated junction (no signal or officer)"
+        )
+        assert expected < compared
+        assert compared < len(lines) - 1  # still before the final verdict
+        assert result["baseline"]["mode"] == "unregulated"
+
+
+def test_plan_text_shows_the_entered_plan_as_the_comparison() -> None:
+    result = _enforcer_result()
+    result["baseline"] = {
+        "mode": "entered",
+        "description": (
+            "your entered current plan (cycle 78 s — Northbound 40 s, "
+            "Eastbound 30 s)"
+        ),
+        "cycle_s": 78,
+        "phases": [
+            {"name": "Northbound", "green_s": 40},
+            {"name": "Eastbound", "green_s": 30},
+        ],
+    }
+
+    text = enforcer_plan_text(result)
+
+    assert (
+        "Compared with: your entered current plan (cycle 78 s — "
+        "Northbound 40 s, Eastbound 30 s)" in text
+    )
+
+
+def test_a_stored_result_without_a_baseline_gets_no_compared_line() -> None:
+    result = _enforcer_result()
+    del result["baseline"]
+
+    assert "Compared with:" not in enforcer_plan_text(result)
+    # plans_payload stays additive: no key, no invented description.
+    payload = plans_payload([result], "Fixture crossing")
+    assert "baseline" not in payload["plans"][0]
 
 
 def test_signalized_plan_text_frames_the_same_greens_as_signal_timing() -> None:

@@ -7,12 +7,16 @@ import type {
   TimingPlan,
 } from '../api/types'
 import {
+  BASELINE_OPTIONS,
+  CLEARANCE_PER_CHANGE_S,
   barData,
   candidateRows,
   cycleLine,
+  enteredCycleSeconds,
   gehBadge,
   metricsRows,
   optimizeRequest,
+  parseBaselineInput,
   parseCycleInput,
   parseMinHoldInput,
   periodOptions,
@@ -366,4 +370,100 @@ it('ranks the candidate table best-first with its plan and scores', () => {
     },
   ])
   expect(candidateRows(undefined)).toEqual([])
+})
+
+// --- Comparison baseline -----------------------------------------------------
+
+it('offers the three current-arrangement choices in product wording', () => {
+  expect(BASELINE_OPTIONS.map((option) => option.label)).toEqual([
+    'Unregulated (default — no signal or officer)',
+    'As imported with the map',
+    'Enter current timing…',
+  ])
+  expect(BASELINE_OPTIONS.map((option) => option.value)).toEqual([
+    'unregulated',
+    'imported',
+    'entered',
+  ])
+})
+
+it('omits the baseline field for the default so the server default applies', () => {
+  expect(parseBaselineInput({ mode: 'unregulated', greens: [] }, 4)).toEqual({
+    request: null,
+    error: null,
+  })
+  expect(
+    optimizeRequest(
+      'am_peak',
+      { value: null, error: null },
+      { value: null, error: null },
+      null,
+    ),
+  ).toEqual({ periods: ['am_peak'] })
+})
+
+it('sends only the mode for the imported arrangement', () => {
+  expect(parseBaselineInput({ mode: 'imported', greens: [] }, 4)).toEqual({
+    request: { mode: 'imported' },
+    error: null,
+  })
+  expect(
+    optimizeRequest(
+      'am_peak',
+      { value: null, error: null },
+      { value: null, error: null },
+      { mode: 'imported' },
+    ),
+  ).toEqual({ periods: ['am_peak'], baseline: { mode: 'imported' } })
+})
+
+it('sends one whole positive green per derived phase for entered timings', () => {
+  expect(
+    parseBaselineInput({ mode: 'entered', greens: ['40', ' 30 ', '20', '10'] }, 4),
+  ).toEqual({
+    request: { mode: 'entered', greens: [40, 30, 20, 10] },
+    error: null,
+  })
+  expect(
+    optimizeRequest(
+      'am_peak',
+      { value: null, error: null },
+      { value: null, error: null },
+      { mode: 'entered', greens: [40, 30, 20, 10] },
+    ),
+  ).toEqual({
+    periods: ['am_peak'],
+    baseline: { mode: 'entered', greens: [40, 30, 20, 10] },
+  })
+})
+
+it('refuses entered timings that are incomplete or not positive', () => {
+  expect(
+    parseBaselineInput({ mode: 'entered', greens: ['40', '30'] }, 4).error,
+  ).toBe('enter one green for each of the 4 phases')
+  expect(
+    parseBaselineInput({ mode: 'entered', greens: ['40', '', '20', '10'] }, 4).error,
+  ).toBe('enter the current green for phase 2 in seconds')
+  expect(
+    parseBaselineInput({ mode: 'entered', greens: ['40', '0', '20', '10'] }, 4).error,
+  ).toBe(
+    'the current green for phase 2 must be a whole number of seconds greater than 0',
+  )
+  expect(
+    parseBaselineInput({ mode: 'entered', greens: ['40', '12.5', '20', '10'] }, 4)
+      .error,
+  ).toBe(
+    'the current green for phase 2 must be a whole number of seconds greater than 0',
+  )
+  expect(parseBaselineInput({ mode: 'entered', greens: [] }, 0).error).toBe(
+    'there are no phases to enter timing for yet — open the phase plan once it has loaded',
+  )
+})
+
+it('computes the entered cycle as greens plus one clearance per change', () => {
+  expect(CLEARANCE_PER_CHANGE_S).toBe(4)
+  expect(enteredCycleSeconds(['40', '30'])).toBe(78)
+  expect(enteredCycleSeconds(['10', '10', '10', '10'])).toBe(56)
+  expect(enteredCycleSeconds([])).toBeNull()
+  expect(enteredCycleSeconds(['40', ''])).toBeNull()
 })

@@ -12,6 +12,7 @@
 
 import type {
   Assumption,
+  BaselineInfo,
   Improvement,
   PlanKind,
   PlanOutput,
@@ -264,6 +265,26 @@ export function planWhyText(text: string): string | null {
     .map((entry) => entry.trim())
     .find((entry) => entry.startsWith('Why:'))
   return line ?? null
+}
+
+// --- Explicit comparison baseline -------------------------------------------
+
+/**
+ * The "Compared with:" sentence for a result or plan card.
+ *
+ * The description is the backend's own product copy (unregulated junction,
+ * imported program, or the operator's entered plan); the prefix is the one
+ * product wording added here. A result stored before explicit baselines
+ * existed carries none, and `null` means the UI shows no line rather than
+ * guessing what "current" was.
+ */
+export function comparedWithText(
+  baseline: BaselineInfo | undefined,
+): string | null {
+  if (baseline === undefined) return null
+  const description = baseline.description.trim()
+  if (description === '') return null
+  return `Compared with: ${description}`
 }
 
 // --- Improvement deltas ------------------------------------------------------

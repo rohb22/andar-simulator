@@ -26,6 +26,12 @@ traffic volume.", "Minimum hold 20 s applied — the cycle grew to fit it.",
 "Fixed cycle 180 s applied." or the maximum-cycle wording. The sentence is
 generated from the result's ``constraints.binding``, never invented here.
 
+Directly after ``Expected:`` both texts name what the plan was compared with:
+``Compared with: <description>`` from the result's own ``baseline`` (default
+"unregulated junction (no signal or officer)", or the imported program / the
+operator's entered plan). A result stored before explicit baselines existed has
+no such line rather than an invented one.
+
 Both end with three footer lines, in this order, never omitted:
 
 * ``Source:`` — the numbers come from microsimulation, not a field survey
@@ -96,6 +102,7 @@ def enforcer_plan_text(period_result: dict, name: str = "Intersection") -> str:
         "  " + _cycle_line(plan),
         *_why_lines(period_result),
         _expected_line(period_result),
+        *_compared_lines(period_result),
     ]
     return "\n".join(_with_recommendation(period_result, lines))
 
@@ -120,6 +127,7 @@ def signalized_plan_text(period_result: dict, name: str = "Intersection") -> str
         "  " + _cycle_line(plan),
         *_why_lines(period_result),
         _expected_line(period_result),
+        *_compared_lines(period_result),
     ]
     return "\n".join(_with_recommendation(period_result, lines))
 
@@ -202,6 +210,12 @@ def plans_payload(optimize_results: list, project_name: str) -> dict:
             "weights": dict(result["weights"]),
             "generated_at": generated_at,
         }
+        # Additive: what "current" meant for this comparison. Absent on results
+        # stored before explicit baselines existed, so old payloads stay as they
+        # were and the plan text has no Compared-with line.
+        baseline = result.get("baseline")
+        if baseline is not None:
+            entry["baseline"] = dict(baseline)
         # Additive: which bound shaped the cycle. Absent on results stored
         # before operator clamps existed, so old payloads stay as they were.
         constraints = result.get("constraints")
@@ -261,6 +275,30 @@ def _expected_line(period_result: dict) -> str:
     before = _metric_mean(period_result, "before", "avg_delay_s")
     after = _metric_mean(period_result, "after", "avg_delay_s")
     return f"Expected: avg delay {before:.0f}s -> {after:.0f}s (simulated)"
+
+
+def compared_with(period_result: dict) -> str | None:
+    """The explicit baseline sentence, or ``None`` when the result has none.
+
+    "The current control performs better" is only actionable if the reader can
+    see what "current" was simulated as, so the description the optimizer stored
+    with the comparison is repeated verbatim. A result stored before explicit
+    baselines existed carries no ``baseline``: it gets no line rather than an
+    invented one.
+    """
+    baseline = period_result.get("baseline")
+    if not isinstance(baseline, dict):
+        return None
+    description = baseline.get("description")
+    if not isinstance(description, str) or description.strip() == "":
+        return None
+    return description
+
+
+def _compared_lines(period_result: dict) -> list[str]:
+    """The ``Compared with:`` line, placed after Expected and before the verdict."""
+    description = compared_with(period_result)
+    return [] if description is None else [f"Compared with: {description}"]
 
 
 def _cycle_line(plan: dict) -> str:

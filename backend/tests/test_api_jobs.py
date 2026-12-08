@@ -32,6 +32,7 @@ from app.api import projects as projects_api
 from app.jobs import runner as job_runner
 from app.main import app
 from app.optimize.evaluate import _movement_counts
+from app.optimize.baseline import Baseline
 from app.optimize.optimizer import effective_junction_id, optimize_period
 from app.sim.build_net import PLAIN_SUFFIXES
 from app.sim.curation import (
@@ -379,6 +380,96 @@ def test_optimize_passes_the_minimum_hold_to_the_optimizer(
     done = _wait(response.json()["id"])
     assert done["status"] == "done", done
     assert seen["min_hold_s"] == 20
+
+
+def test_optimize_with_bad_entered_greens_is_400_and_creates_no_job(
+    ready_project: dict, data_dir: Path
+) -> None:
+    """The entered plan must match the derived phases: 4 here, not 2."""
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize",
+        json={
+            "periods": ["am_peak"],
+            "baseline": {"mode": "entered", "greens": [40, 30]},
+        },
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error"]["code"] == "VALIDATION"
+    assert body["error"]["message"] == (
+        "baseline mode 'entered' needs 4 green durations (one per phase), got 2"
+    )
+    assert db.list_jobs(None, data_dir / "app.db") == []
+
+
+def test_optimize_with_out_of_range_entered_green_is_400(
+    ready_project: dict, data_dir: Path
+) -> None:
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize",
+        json={
+            "periods": ["am_peak"],
+            "baseline": {"mode": "entered", "greens": [40, 30, 20, 0]},
+        },
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error"]["code"] == "VALIDATION"
+    assert body["error"]["message"] == (
+        "entered green for phase 4 is 0 s — each green must be 1-120 s"
+    )
+    assert db.list_jobs(None, data_dir / "app.db") == []
+
+
+def test_optimize_with_unknown_baseline_mode_is_400(
+    ready_project: dict, data_dir: Path
+) -> None:
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize",
+        json={"periods": ["am_peak"], "baseline": {"mode": "guess"}},
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error"]["code"] == "VALIDATION"
+    assert body["error"]["message"] == (
+        "unknown baseline mode 'guess'; expected one of "
+        "unregulated, imported, entered"
+    )
+    assert db.list_jobs(None, data_dir / "app.db") == []
+
+
+def test_optimize_default_baseline_is_unregulated_and_entered_passes_through(
+    ready_project: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list = []
+
+    def fake_optimize_period(net_path, plain_prefix, junction_id, rows, period,
+                             conf, cache, **kwargs):
+        seen.append(kwargs.get("baseline"))
+        return _fake_complete_result(period)
+
+    monkeypatch.setattr(jobs_api, "optimize_period", fake_optimize_period)
+
+    # No baseline field: the server's own default applies.
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize",
+        json={"periods": ["am_peak"]},
+    )
+    assert response.status_code == 202, response.text
+    assert _wait(response.json()["id"])["status"] == "done"
+    assert seen[-1] == Baseline()
+
+    # An entered plan is validated and handed to the optimizer unchanged.
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize",
+        json={
+            "periods": ["am_peak"],
+            "baseline": {"mode": "entered", "greens": [40, 30, 20, 10]},
+        },
+    )
+    assert response.status_code == 202, response.text
+    assert _wait(response.json()["id"])["status"] == "done"
+    assert seen[-1] == Baseline(mode="entered", greens=(40, 30, 20, 10))
 
 
 def test_unknown_job_is_404(data_dir: Path) -> None:

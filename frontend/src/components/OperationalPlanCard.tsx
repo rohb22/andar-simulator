@@ -1,6 +1,7 @@
 import type { PlanOutput } from '../api/types'
 import { ROTATION_HOLD_TEXT, rotationStepText } from '../lib/phaseView'
 import {
+  comparedWithText,
   planWhyText,
   rotationClock,
   timingBadge,
@@ -26,6 +27,7 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
   const badge = timingBadge(plan.constraints)
   const why = planWhyText(plan.text)
   const verdict = verdictBanner(plan.recommendation)
+  const compared = comparedWithText(plan.baseline)
   const keepCurrent = plan.recommendation?.kind === 'keep_current'
   const notFeasible = plan.recommendation?.kind === 'not_feasible'
 
@@ -43,6 +45,10 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
           )}
         </div>
       </header>
+
+      {compared === null ? null : (
+        <p className="compared-with">{compared}</p>
+      )}
 
       {verdict === null ? null : (
         <div className={verdict.className} role="status">

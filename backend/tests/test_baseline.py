@@ -15,18 +15,27 @@ the written program's durations are easy to assert.
 from pathlib import Path
 from xml.etree import ElementTree
 
+import pytest
+
 from app import config
 from app.optimize.baseline import (
     BEFORE_LABEL,
     CANDIDATE_LABEL,
     ENFORCER_LABEL,
+    Baseline,
     Scenario,
+    baseline_from_request,
+    baseline_scenario,
     before_scenario,
     candidate_scenario,
+    check_entered_greens,
+    imported_program_summary,
 )
+from app.optimize.phases import default_phases
 from app.optimize.tls import PLAN_PROGRAM_ID, junction_type, set_junction_type
 from app.optimize.webster import webster_two_phase
 from app.sim.build_net import build_from_osm
+from app.sim.network import load_net
 
 FIXTURE_OSM = Path(__file__).resolve().parent / "fixtures" / "crossing.osm.xml"
 JUNCTION_ID = "1"
@@ -132,3 +141,183 @@ def test_signalized_branch_overrides_the_imported_program(tmp_path: Path) -> Non
     assert logic.get("programID") == PLAN_PROGRAM_ID
     assert _program_durations(additional) == [115, 3, 1, 57, 3, 1]
     assert sum(_program_durations(additional)) == plan.cycle_s
+
+
+# --------------------------------------------------------------------------
+# Explicit comparison baseline ("Compared with: …")
+# --------------------------------------------------------------------------
+
+UNREGULATED_DESCRIPTION = "unregulated junction (no signal or officer)"
+
+
+def _tl_net(tmp_path: Path) -> tuple[Path, Path]:
+    """The fixture rebuilt as a signalized junction: ``(net, plain_prefix)``."""
+    _, plain_prefix = _build(tmp_path)
+    tl_net = set_junction_type(
+        plain_prefix, JUNCTION_ID, "traffic_light", tmp_path / "tl"
+    )
+    return tl_net, plain_prefix
+
+
+def test_default_baseline_is_unregulated_even_at_a_signalized_junction(
+    tmp_path: Path,
+) -> None:
+    """A mapped signal is still compared with "no signal or officer"."""
+    tl_net, plain_prefix = _tl_net(tmp_path)
+    assert junction_type(tl_net, JUNCTION_ID) == "traffic_light"
+    phase_plan = default_phases(load_net(tl_net), JUNCTION_ID)
+
+    scenario, info = baseline_scenario(
+        tl_net,
+        plain_prefix,
+        JUNCTION_ID,
+        Baseline(),
+        phase_plan,
+        tmp_path / "base",
+    )
+
+    # The scenario runs on a rebuilt priority VARIANT net, not the mapped signal.
+    assert scenario.label == BEFORE_LABEL
+    assert scenario.net_path == tmp_path / "base" / "unregulated" / "net.net.xml"
+    assert junction_type(scenario.net_path, JUNCTION_ID) == "priority"
+    assert scenario.additional_paths == []
+    # The original signalized net is untouched.
+    assert junction_type(tl_net, JUNCTION_ID) == "traffic_light"
+
+    assert info.mode == "unregulated"
+    assert info.description == UNREGULATED_DESCRIPTION
+    assert info.cycle_s is None
+    assert info.as_dict() == {
+        "mode": "unregulated",
+        "description": UNREGULATED_DESCRIPTION,
+        "cycle_s": None,
+        "phases": [],
+    }
+
+
+def test_imported_baseline_keeps_the_signal_program(tmp_path: Path) -> None:
+    tl_net, plain_prefix = _tl_net(tmp_path)
+    phase_plan = default_phases(load_net(tl_net), JUNCTION_ID)
+    cycle_s, phase_count = imported_program_summary(tl_net, JUNCTION_ID)
+
+    scenario, info = baseline_scenario(
+        tl_net,
+        plain_prefix,
+        JUNCTION_ID,
+        baseline_from_request("imported"),
+        phase_plan,
+        tmp_path / "base",
+    )
+
+    assert scenario.net_path == tl_net
+    assert junction_type(scenario.net_path, JUNCTION_ID) == "traffic_light"
+    assert scenario.additional_paths == []
+    assert info.mode == "imported"
+    assert info.cycle_s == cycle_s
+    assert info.description == (
+        f"signal program imported with the map (cycle {cycle_s} s, "
+        f"{phase_count} phase(s))"
+    )
+    assert info.phases == ()
+
+
+def test_imported_baseline_at_a_priority_junction_says_so(tmp_path: Path) -> None:
+    net_path, plain_prefix = _build(tmp_path)
+    phase_plan = default_phases(load_net(net_path), JUNCTION_ID)
+
+    scenario, info = baseline_scenario(
+        net_path,
+        plain_prefix,
+        JUNCTION_ID,
+        Baseline(mode="imported"),
+        phase_plan,
+        tmp_path / "base",
+    )
+
+    assert scenario.net_path == net_path
+    assert info.description == "priority junction as imported"
+    assert info.cycle_s is None
+
+
+def test_entered_baseline_writes_the_operator_greens(tmp_path: Path) -> None:
+    tl_net, plain_prefix = _tl_net(tmp_path)
+    phase_plan = default_phases(load_net(tl_net), JUNCTION_ID)
+    assert [phase.name for phase in phase_plan.phases] == [
+        "Northbound",
+        "Eastbound",
+        "Southbound",
+        "Westbound",
+    ]
+    greens = (40, 30, 20, 15)
+
+    scenario, info = baseline_scenario(
+        tl_net,
+        plain_prefix,
+        JUNCTION_ID,
+        Baseline(mode="entered", greens=greens),
+        phase_plan,
+        tmp_path / "base",
+    )
+
+    # The imported signal is reused; the entered plan is an added program.
+    assert scenario.net_path == tl_net
+    assert len(scenario.additional_paths) == 1
+    additional = scenario.additional_paths[0]
+    assert additional.is_file()
+    # Each green followed by the plan's own clearance (3 s yellow, 1 s all-red).
+    assert _program_durations(additional) == [
+        40, 3, 1, 30, 3, 1, 20, 3, 1, 15, 3, 1,
+    ]
+    # cycle = sum(greens) + K * (yellow + all-red) = 105 + 4 * 4 = 121 s.
+    assert info.cycle_s == 121
+    assert info.description == (
+        "your entered current plan (cycle 121 s — Northbound 40 s, "
+        "Eastbound 30 s, Southbound 20 s, Westbound 15 s)"
+    )
+    assert info.as_dict()["phases"] == [
+        {"name": "Northbound", "green_s": 40},
+        {"name": "Eastbound", "green_s": 30},
+        {"name": "Southbound", "green_s": 20},
+        {"name": "Westbound", "green_s": 15},
+    ]
+
+
+def test_entered_baseline_needs_one_green_per_phase(tmp_path: Path) -> None:
+    tl_net, plain_prefix = _tl_net(tmp_path)
+    phase_plan = default_phases(load_net(tl_net), JUNCTION_ID)
+    assert len(phase_plan.phases) == 4
+
+    with pytest.raises(ValueError, match="needs 4 green durations"):
+        check_entered_greens(Baseline(mode="entered", greens=(30, 20)), 4)
+    with pytest.raises(ValueError, match="must be 1-120 s"):
+        check_entered_greens(Baseline(mode="entered", greens=(40, 30, 20, 0)), 4)
+    with pytest.raises(ValueError, match="must be 1-120 s"):
+        check_entered_greens(Baseline(mode="entered", greens=(40, 30, 20, 121)), 4)
+
+    # The message is plain and names the phase the operator must fix.
+    with pytest.raises(ValueError) as error:
+        baseline_scenario(
+            tl_net,
+            plain_prefix,
+            JUNCTION_ID,
+            Baseline(mode="entered", greens=(40, 30)),
+            phase_plan,
+            tmp_path / "base",
+        )
+    assert "needs 4 green durations (one per phase), got 2" in str(error.value)
+
+
+def test_baseline_from_request_defaults_and_refuses_bad_input() -> None:
+    assert baseline_from_request(None) == Baseline()
+    assert baseline_from_request(None).mode == "unregulated"
+    assert baseline_from_request("imported") == Baseline(mode="imported")
+    assert baseline_from_request("entered", [40, 30]) == Baseline(
+        mode="entered", greens=(40, 30)
+    )
+
+    with pytest.raises(ValueError, match="unknown baseline mode"):
+        baseline_from_request("guess")
+    with pytest.raises(ValueError, match="only used with mode 'entered'"):
+        baseline_from_request("imported", [30])
+    with pytest.raises(ValueError, match="none were given"):
+        baseline_from_request("entered", [])

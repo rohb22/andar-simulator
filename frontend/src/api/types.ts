@@ -498,6 +498,34 @@ export type RecommendationKind =
   | 'not_feasible'
 
 /**
+ * What the recommended plan is compared with (`POST /optimize` body
+ * `baseline.mode`). `unregulated` = no signal or officer (default);
+ * `imported` = the net exactly as imported; `entered` = the operator's own
+ * current greens, sent in `greens`.
+ */
+export type BaselineMode = 'unregulated' | 'imported' | 'entered'
+
+/** One entered green, aligned with the derived phase plan's order. */
+export interface BaselineRequest {
+  mode: BaselineMode
+  /** Only for `entered`: one green per phase, seconds. */
+  greens?: number[]
+}
+
+/**
+ * The explicit baseline carried with an optimize result (`baseline` on the raw
+ * period result and on a plan). `description` is finished product copy for the
+ * "Compared with:" line; `phases` is empty unless the mode is `entered`.
+ */
+export interface BaselineInfo {
+  mode: BaselineMode
+  description: string
+  /** The compared programme's cycle, or null when it has none. */
+  cycle_s: number | null
+  phases: Array<{ name: string; green_s: number }>
+}
+
+/**
  * The one-line verdict for a period (docs/api.md `Recommendation`). `text` is
  * product copy from the backend: render it verbatim and never reword it.
  */
@@ -517,6 +545,11 @@ export interface PlanOutput {
    * results stored before operator timing clamps existed.
    */
   constraints?: TimingConstraints
+  /**
+   * additive: what the plan was compared with. Absent on results stored before
+   * explicit baselines existed (no "Compared with:" line then).
+   */
+  baseline?: BaselineInfo
   /** Human-executable plan text; rendered verbatim, never reworded. */
   text: string
   /** Additive: the verdict banner. Absent on results stored before verdicts. */
@@ -594,6 +627,11 @@ export interface OptimizeRequest {
    * range is a verbatim `400 VALIDATION`, never clamped client-side.
    */
   min_hold_s?: number
+  /**
+   * What to compare the plan with. Omitted = the server default
+   * (`"unregulated"`, no signal or officer).
+   */
+  baseline?: BaselineRequest
 }
 
 export interface SkippedPeriod {

@@ -51,6 +51,7 @@ from app import config  # noqa: E402
 from app.demand.csv_parse import parse_counts_file  # noqa: E402
 from app.demand.expand import expand_counts  # noqa: E402
 from app.demand.flows import FlowBuildError  # noqa: E402
+from app.optimize.baseline import BASELINE_MODES, baseline_from_request  # noqa: E402
 from app.optimize.cache import RunCache  # noqa: E402
 from app.optimize.geh import GEH_MATCH_LIMIT  # noqa: E402
 from app.optimize.optimizer import (  # noqa: E402
@@ -191,6 +192,10 @@ def _report(result: dict) -> list[str]:
 
     lines.append(f"Demand basis: {result['demand_basis']}")
     lines.extend(_assumption_lines(result["assumptions"]))
+    baseline = result.get("baseline")
+    if isinstance(baseline, dict) and baseline.get("description"):
+        # Name what the comparison is against before showing the before run.
+        lines.append(f"Compared with: {baseline['description']}")
     lines.append(_scenario_line("Before ", result["before"]))
     lines.append(_scenario_line("After  ", result["after"]))
     lines.append(_plan_line(result["plan"]))
@@ -278,10 +283,14 @@ def run(args: argparse.Namespace) -> int:
         for period in config.PERIODS
         if args.period == "all" or period[0] == args.period
     ]
+    # The explicit comparison baseline: default unregulated (no signal or
+    # officer), whatever the map says the junction is.
+    baseline = baseline_from_request(args.baseline, args.baseline_greens)
 
     print("ANDAR simulator - per-period optimization (simulated estimates)")
     print(f"junction: {junction_id}   demand: {args.csv} ({counts.format})")
     print(f"seeds: {', '.join(str(seed) for seed in config.SEEDS)}")
+    print(f"baseline: {baseline.mode}")
     if args.cycle is not None:
         print(f"operator cycle: {args.cycle} s (split by demand, never changed)")
     print(
@@ -306,6 +315,7 @@ def run(args: argparse.Namespace) -> int:
                 assumptions=expanded.assumptions,
                 fixed_cycle_s=args.cycle,
                 min_hold_s=args.min_hold,
+                baseline=baseline,
             )
             results.append(result)
             for line in _report(result):
@@ -321,6 +331,10 @@ def run(args: argparse.Namespace) -> int:
             "demand_format": counts.format,
             "seeds": list(config.SEEDS),
             "fixed_cycle_s": args.cycle,
+            "baseline": {
+                "mode": args.baseline,
+                "greens": args.baseline_greens,
+            },
             "min_hold_s": (
                 args.min_hold
                 if args.min_hold is not None
@@ -400,6 +414,26 @@ def build_parser() -> argparse.ArgumentParser:
             "minimum seconds each phase is held (default config.MIN_HOLD_S = "
             f"{config.MIN_HOLD_S}); allowed {config.MIN_HOLD_MIN}-"
             f"{config.MIN_HOLD_MAX}, out-of-range values are refused"
+        ),
+    )
+    parser.add_argument(
+        "--baseline",
+        default=BASELINE_MODES[0],
+        choices=list(BASELINE_MODES),
+        help=(
+            "what the recommended plan is compared with: 'unregulated' (no "
+            "signal or officer, the default), 'imported' (the net as imported) "
+            "or 'entered' (your current greens, via --baseline-greens)"
+        ),
+    )
+    parser.add_argument(
+        "--baseline-greens",
+        type=int,
+        nargs="+",
+        default=None,
+        help=(
+            "your current green per phase, in the phase plan's order (seconds, "
+            "1-120 each); only used with --baseline entered"
         ),
     )
     return parser

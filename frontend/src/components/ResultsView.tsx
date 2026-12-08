@@ -33,7 +33,12 @@ import type {
   SimulateResult,
 } from '../api/types'
 import { assumptionValueText } from '../lib/demandView'
-import { planWhyText, timingBadge, verdictBanner } from '../lib/plansView'
+import {
+  comparedWithText,
+  planWhyText,
+  timingBadge,
+  verdictBanner,
+} from '../lib/plansView'
 import {
   barData,
   candidateRows,
@@ -330,6 +335,7 @@ function PeriodResult({ period }: { period: PlanOutput }) {
   const badge = timingBadge(period.constraints)
   const why = planWhyText(period.text)
   const verdict = verdictBanner(period.recommendation)
+  const compared = comparedWithText(period.baseline)
 
   return (
     <article className="card result-period" aria-label={period.period_label}>
@@ -342,6 +348,10 @@ function PeriodResult({ period }: { period: PlanOutput }) {
           {improved ? 'Improved' : 'Current setup is better'}
         </span>
       </div>
+
+      {compared === null ? null : (
+        <p className="compared-with">{compared}</p>
+      )}
 
       {verdict === null ? null : (
         <div className={verdict.className} role="status">

@@ -41,6 +41,7 @@ import pytest
 from app import config
 from app.demand.csv_parse import CountsRow
 from app.demand.expand import Assumption
+from app.optimize.baseline import Baseline
 from app.optimize.optimizer import optimize_period
 from app.optimize.phases import (
     Phase,
@@ -103,6 +104,14 @@ def _movements(window: tuple[int, int], scale: int = 1) -> list[CountsRow]:
                 )
             )
     return rows
+
+
+def _program_durations(additional_path: Path) -> list[float]:
+    """Every written phase duration, in order (greens, yellow, all-red)."""
+    phases = (
+        ElementTree.parse(additional_path).getroot().find("tlLogic").findall("phase")
+    )
+    return [float(phase.get("duration")) for phase in phases]
 
 
 def _program_cycle(additional_paths) -> int | None:
@@ -462,8 +471,92 @@ def test_signalized_junction_candidates_keep_the_candidate_label(
 
     assert result["status"] == "complete"
     assert result["after"]["label"] == "candidate"
-    # Every run used the imported signal net itself: no enforcer variant.
-    assert {call["net_path"] for call in runner.calls} == {tl_net}
+    # The candidates all run on the imported signal net itself: no enforcer
+    # variant for them. The BEFORE run is the explicit default baseline
+    # (unregulated), so it runs on a rebuilt priority variant instead.
+    candidate_calls = runner.calls[len(config.SEEDS) :]
+    assert {call["net_path"] for call in candidate_calls} == {tl_net}
+    assert result["baseline"]["description"] == (
+        "unregulated junction (no signal or officer)"
+    )
+
+
+def test_default_baseline_is_unregulated_and_reported(
+    built: tuple[Path, Path],
+) -> None:
+    rows = _movements(_AM_WINDOW)
+    result = _optimize(built, AM_PERIOD, rows, FakeRunner(_sim_pairs(rows)))
+
+    assert result["status"] == "complete"
+    assert result["baseline"] == {
+        "mode": "unregulated",
+        "description": "unregulated junction (no signal or officer)",
+        "cycle_s": None,
+        "phases": [],
+    }
+
+
+def test_imported_baseline_runs_the_net_as_is(built: tuple[Path, Path]) -> None:
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+
+    result = _optimize(
+        built,
+        AM_PERIOD,
+        rows,
+        runner,
+        baseline=Baseline(mode="imported"),
+    )
+
+    assert result["status"] == "complete"
+    assert result["baseline"]["mode"] == "imported"
+    # The fixture is priority, so the imported baseline has no program at all.
+    assert result["baseline"]["description"] == "priority junction as imported"
+    assert result["baseline"]["cycle_s"] is None
+    # The before run loaded no program (cycle None in the fake runner's view).
+    assert runner.calls[0]["cycle"] is None
+
+
+def test_entered_baseline_writes_the_greens_and_reports_the_cycle(
+    built: tuple[Path, Path],
+) -> None:
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows))
+    greens = (10, 10, 10, 10)
+
+    result = _optimize(
+        built,
+        AM_PERIOD,
+        rows,
+        runner,
+        baseline=Baseline(mode="entered", greens=greens),
+    )
+
+    assert result["status"] == "complete"
+    # 4 greens * (10 s hold + 4 s clearance) = 56 s.
+    assert result["baseline"]["cycle_s"] == 56
+    assert result["baseline"]["description"] == (
+        "your entered current plan (cycle 56 s — Northbound 10 s, "
+        "Eastbound 10 s, Southbound 10 s, Westbound 10 s)"
+    )
+    assert result["baseline"]["phases"] == [
+        {"name": "Northbound", "green_s": 10},
+        {"name": "Eastbound", "green_s": 10},
+        {"name": "Southbound", "green_s": 10},
+        {"name": "Westbound", "green_s": 10},
+    ]
+    # The before run simulated exactly those greens (one program per phase).
+    before_cycle = runner.calls[0]["cycle"]
+    assert before_cycle == 56
+    programs = [
+        path
+        for path in runner.calls[0]["additional_paths"]
+        if str(path).endswith("_program.add.xml")
+    ]
+    assert len(programs) == 1
+    assert _program_durations(programs[0]) == [
+        10, 3, 1, 10, 3, 1, 10, 3, 1, 10, 3, 1,
+    ]
 
 
 def test_no_data_period_is_refused_with_the_agents_message(
