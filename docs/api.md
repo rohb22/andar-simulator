@@ -29,7 +29,7 @@ apart from the documented row-level exceptions below:
 | HTTP | code | When |
 |---|---|---|
 | 400 | `VALIDATION` | Invalid input (CSV contents, edit ops, bad params) |
-| 400 | `OVERPASS_FAILED` | Overpass fetch failed after retries (use file upload instead) |
+| 400 | `OVERPASS_FAILED` | All Overpass mirrors failed (use file upload instead) |
 | 400 | `AREA_TOO_LARGE` | bbox > 0.5 km² — this tool is for one intersection |
 | 404 | `NOT_FOUND` | Unknown project/job/result id |
 | 409 | `PRECONDITION` | Project not ready (e.g. optimize before demand upload) |

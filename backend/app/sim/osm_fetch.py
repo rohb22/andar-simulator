@@ -1,4 +1,4 @@
-"""Download OSM data for one bounding box from the public Overpass API (Task 3.3).
+"""Download OSM data for one bounding box from public Overpass mirrors (Task 3.3).
 
 The bbox route of `POST /projects` is a convenience for users who have no
 ``.osm`` export at hand; the multipart upload route must always work without it.
@@ -7,28 +7,25 @@ so this module keeps the blast radius small:
 
 * one bbox is one intersection — anything above ``config.OVERPASS_MAX_AREA_KM2``
   is refused **before** a request is made (``AREA_TOO_LARGE``);
-* every attempt has a hard timeout (``config.OVERPASS_TIMEOUT_S``) and a failed
-  attempt is retried twice with backoff ``config.OVERPASS_RETRY_BACKOFF_S``;
-* when all attempts fail the raised `OverpassError` tells the user to upload an
-  ``.osm.xml`` file instead. There is no silent fallback to a cached or
-  invented network (AGENTS.md §14).
+* the mirrors in ``config.OVERPASS_MIRRORS`` are tried in order, each with a
+  hard timeout of ``config.OVERPASS_TIMEOUT_S``. A timeout, an HTTP error or a
+  non-XML body (busy servers answer with HTML) fails over to the next mirror,
+  so one overloaded server no longer takes the feature down;
+* when every mirror fails the raised `OverpassError` tells the user, in plain
+  words, to upload an ``.osm`` file instead. There is no silent fallback to a
+  cached or invented network (AGENTS.md §14).
 
 Only the standard library is used (``urllib.request``): fetching a small XML
 file does not justify a new dependency (AGENTS.md §2).
 """
 
+import http.client
 import math
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from app import config
-
-# Overpass `[timeout:90]` inside the query and the socket timeout are separate
-# knobs: the query asks the server to give up after 90 s, the socket timeout
-# stops us waiting forever if the server never answers at all.
-_QUERY_TAG = "[out:xml][timeout:90]"
 
 # Degree -> kilometre conversions for the area guard. Unit conversions, not
 # model parameters (same convention as `app/demand/store.py`), so they stay here.
@@ -37,6 +34,16 @@ _KM_PER_DEG_LON_AT_EQUATOR = 111.320
 
 # Identifies us to Overpass; the project has no website yet, so the repo speaks.
 _USER_AGENT = "andar-simulator/0.1 (intersection traffic simulator)"
+
+# Shown verbatim when every mirror fails. Plain product voice, no jargon: the
+# user cannot fix a shared server, but they can upload a file (ui/help copy).
+FAILURE_MESSAGE = (
+    "Could not fetch the map from OpenStreetMap — the public servers are busy "
+    "right now. Upload the .osm file instead: see Help → Getting the map data."
+)
+
+# Enough of the body to hold the XML declaration and the opening <osm> element.
+_XML_SNIFF_CHARS = 2000
 
 
 class OverpassError(Exception):
@@ -48,6 +55,11 @@ class OverpassError(Exception):
 
     code = "OVERPASS_FAILED"
 
+    def __init__(self, message: str, reason: str = "") -> None:
+        super().__init__(message)
+        # Technical detail kept for logs/tests, never shown to the user.
+        self.reason = reason
+
 
 class AreaTooLargeError(OverpassError):
     """The requested bbox is bigger than one intersection (docs/api.md)."""
@@ -56,7 +68,7 @@ class AreaTooLargeError(OverpassError):
 
 
 class _AttemptError(Exception):
-    """One failed attempt; `fetch_bbox_osm` decides whether another is worth it."""
+    """One failed mirror; `fetch_bbox_osm` fails over to the next one."""
 
 
 def bbox_area_km2(bbox) -> float:
@@ -106,19 +118,22 @@ def build_query(min_lon: float, min_lat: float, max_lon: float, max_lat: float) 
     # Overpass bbox order is (south, west, north, east) = (min_lat, min_lon,
     # max_lat, max_lon); the contract's BBox order is different on purpose.
     south, west, north, east = min_lat, min_lon, max_lat, max_lon
+    # Server-side budget matches the socket timeout, so an abandoned mirror stops
+    # working on our query at about the moment we stop waiting for it.
+    tag = f"[out:xml][timeout:{int(config.OVERPASS_TIMEOUT_S)}]"
     return (
-        f"{_QUERY_TAG};"
+        f"{tag};"
         f'(way["highway"]({south},{west},{north},{east}););'
         "(._;>;);"
         "out meta;"
     )
 
 
-def _fetch_once(query: str) -> str:
-    """POST one query and return the response body, or raise `_AttemptError`."""
+def _fetch_once(url: str, query: str) -> str:
+    """POST one query to ``url``; return the XML body or raise `_AttemptError`."""
     payload = urllib.parse.urlencode({"data": query}).encode("utf-8")
     request = urllib.request.Request(
-        config.OVERPASS_URL,
+        url,
         data=payload,
         method="POST",
         headers={
@@ -133,14 +148,19 @@ def _fetch_once(query: str) -> str:
             request, timeout=config.OVERPASS_TIMEOUT_S
         ) as response:
             body = response.read()
-    except (urllib.error.URLError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        OSError,
+        http.client.HTTPException,
+    ) as exc:
         # HTTPError and socket timeouts both surface here (socket.timeout is an
-        # OSError subclass). One attempt failed; the caller may retry.
+        # OSError subclass); RemoteDisconnected is an HTTPException. This mirror
+        # failed; the caller moves on to the next one.
         reason = getattr(exc, "reason", exc)
         raise _AttemptError(f"{type(exc).__name__}: {reason}") from exc
 
     text = body.decode("utf-8", errors="replace")
-    if "<osm" not in text:
+    if "<osm" not in text[:_XML_SNIFF_CHARS]:
         # A 200 response can still be an HTML error/queue page; importing that
         # would fail later in netconvert with a far more confusing message.
         raise _AttemptError("the server did not return OSM XML")
@@ -150,29 +170,21 @@ def _fetch_once(query: str) -> str:
 def fetch_bbox_osm(bbox) -> str:
     """Return OSM XML for ``bbox`` = ``(min_lon, min_lat, max_lon, max_lat)``.
 
-    Raises `AreaTooLargeError` before any network access when the box is too
-    big, and `OverpassError` once every attempt (first try + two retries) has
-    failed. The success path returns the raw Overpass XML, which is written to
+    Tries each mirror in ``config.OVERPASS_MIRRORS`` once, in order. Raises
+    `AreaTooLargeError` before any network access when the box is too big, and
+    `OverpassError` with `FAILURE_MESSAGE` when every mirror fails. The success
+    path returns the raw Overpass XML, which is written to
     ``<project>/osm/raw.osm.xml`` verbatim by the API.
     """
     min_lon, min_lat, max_lon, max_lat = (float(value) for value in bbox)
     check_area((min_lon, min_lat, max_lon, max_lat))
     query = build_query(min_lon, min_lat, max_lon, max_lat)
 
-    backoff_s = list(config.OVERPASS_RETRY_BACKOFF_S)
-    attempt_count = len(backoff_s) + 1
-    last_reason = "(no attempt was made)"
-
-    for attempt in range(attempt_count):
+    reasons: list[str] = []
+    for url in config.OVERPASS_MIRRORS:
         try:
-            return _fetch_once(query)
+            return _fetch_once(url, query)
         except _AttemptError as exc:
-            last_reason = str(exc)
-        if attempt < len(backoff_s):
-            time.sleep(backoff_s[attempt])
+            reasons.append(f"{url}: {exc}")
 
-    raise OverpassError(
-        f"the Overpass download failed after {attempt_count} attempts "
-        f"({last_reason}); save the area as an .osm file from "
-        "openstreetmap.org and upload that file instead"
-    )
+    raise OverpassError(FAILURE_MESSAGE, reason="; ".join(reasons))

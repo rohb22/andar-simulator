@@ -54,16 +54,20 @@ MAX_CANDIDATES = 40
 # value as max(1, min(os.cpu_count() - 1, MAX_WORKERS)).
 MAX_WORKERS = 4
 
-# Overpass API endpoint used by the bbox route of POST /projects (Task 3.3).
-# Free and key-less, but a shared best-effort service (AGENTS §11).
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Overpass API endpoints used by the bbox route of POST /projects (Task 3.3),
+# tried in this order: a busy mirror fails over to the next one. Free and
+# key-less, but shared best-effort services with no uptime guarantee (AGENTS §11).
+OVERPASS_MIRRORS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://api.openstreetmap.fr/api/interpreter",
+]
 # Largest bbox one project may cover, square kilometres (docs/api.md: this tool
 # models ONE intersection, so a bigger box is rejected as AREA_TOO_LARGE).
 OVERPASS_MAX_AREA_KM2 = 0.5
-# Seconds to wait before each Overpass retry: 2 waits -> 3 attempts in total.
-OVERPASS_RETRY_BACKOFF_S = [5, 15]
-# Hard timeout per Overpass attempt, seconds (the query itself asks for 90 s).
-OVERPASS_TIMEOUT_S = 90
+# Hard timeout per mirror, seconds. Three mirrors -> worst case stays under
+# 90 s, so the browser request cannot hang for minutes (AGENTS §11: cap compute).
+OVERPASS_TIMEOUT_S = 25
 # Junction points returned by POST /projects: the chosen one plus alternatives.
 JUNCTION_CANDIDATES_MAX = 5
 # Incoming arms a node needs to count as an intersection; a dead end has 1 and
