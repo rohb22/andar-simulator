@@ -190,8 +190,10 @@ def test_three_phase_free_cycle_matches_the_worked_example():
     # The plan is self-consistent with the config it was built from.
     assert plan.yellow_s == config.YELLOW_S
     assert plan.all_red_s == config.ALL_RED_S
-    assert plan.min_green_s == config.MIN_GREEN_S
+    assert plan.min_green_s == config.MIN_HOLD_S
     assert plan.max_cycle_s == config.MAX_CYCLE_S
+    # The plan is floored by the operator's hold (the config default here).
+    assert plan.min_green_s == config.MIN_HOLD_S
     # Unnamed phases get the "Phase n" defaults; movements belong to P.4.
     assert [phase.name for phase in plan.phases] == [
         "Phase 1",
@@ -249,27 +251,27 @@ def test_low_demand_three_phase_plan_is_floored_to_the_minimum_cycle():
     assert plan.cycle_s == sum(phase.green_s for phase in plan.phases) + 12
 
 
-def test_five_phase_floor_bumps_a_45_s_free_cycle_to_55_s():
+def test_five_phase_floor_bumps_a_45_s_free_cycle_to_70_s():
     # Y = .005 -> Webster C = 35 / (1 - .005) = 35.2 -> clamped to 45 s, but
-    # five single-approach phases need 5 * (7 + 4) = 55 s. G = 55 - 20 = 35 s,
-    # so every phase gets exactly the 7 s minimum green.
+    # five single-approach phases need 5 * (10 + 4) = 70 s with the default
+    # 10 s hold. G = 70 - 20 = 50 s, so every phase gets exactly the 10 s hold.
     plan = webster_phases([0.001] * 5, config)
 
-    assert plan.cycle_s == 55
-    assert [phase.green_s for phase in plan.phases] == [7, 7, 7, 7, 7]
+    assert plan.cycle_s == 70
+    assert [phase.green_s for phase in plan.phases] == [10, 10, 10, 10, 10]
 
 
-def test_a_starved_phase_is_lifted_to_the_minimum_green():
+def test_a_starved_phase_is_lifted_to_the_minimum_hold():
     # Operator 90 s: Y = .701, L = 12 s, G = 78 s.
     # g1 = round(78 * .400 / .701) = round(44.51) = 45
     # g2 = round(78 * .300 / .701) = round(33.38) = 33
     # g3 = round(78 * .001 / .701) = round(0.11)  = 0
-    # Σg = 78, no residual; g3 is lifted to 7 s and the busiest phase pays:
-    # g1 = 45 - 7 = 38. Final 38 + 33 + 7 + 12 = 90 s.
+    # Σg = 78, no residual; g3 is lifted to the 10 s hold and the busiest
+    # phase pays: g1 = 45 - 10 = 35. Final 35 + 33 + 10 + 12 = 90 s.
     plan = webster_phases([0.400, 0.300, 0.001], config, fixed_cycle_s=90)
 
     assert plan.cycle_s == 90
-    assert [phase.green_s for phase in plan.phases] == [38, 33, 7]
+    assert [phase.green_s for phase in plan.phases] == [35, 33, 10]
 
 
 def test_saturated_k_phase_demand_raises():
@@ -311,11 +313,49 @@ def test_operator_cycle_outside_the_allowed_range_is_a_caller_error():
 
 
 def test_more_phases_than_the_max_cycle_can_serve_is_refused():
-    # 22 phases need 22 * (7 + 4) = 242 s > MAX_CYCLE_S = 240 s: this junction
-    # cannot be served one approach per phase (merged phases are future work).
+    # 22 phases with the default 10 s hold need 22 * (10 + 4) = 308 s
+    # > MAX_CYCLE_S = 240 s: this junction cannot be served one approach per
+    # phase (merged phases are future work). The message names the hold and the
+    # cycle so the operator knows which bound to move.
     with pytest.raises(ValueError) as excinfo:
         webster_phases([0.01] * 22, config)
-    assert "MAX_CYCLE_S" in str(excinfo.value)
+    message = str(excinfo.value)
+    assert "minimum hold 10 s does not fit 22 phases" in message
+    assert "240 s cycle" in message
+
+
+def test_a_hold_that_cannot_fit_is_a_plain_caller_error():
+    # A stand-in config whose max cycle is 60 s: 3 phases with a 20 s hold need
+    # 3 * (20 + 4) = 72 s > 60 s. The message tells the operator what to change.
+    tight_cfg = SimpleNamespace(
+        YELLOW_S=3.0,
+        ALL_RED_S=1.0,
+        MIN_GREEN_S=7,
+        MIN_HOLD_S=10,
+        MIN_CYCLE_S=15,
+        MAX_CYCLE_S=60,
+    )
+    with pytest.raises(ValueError) as excinfo:
+        webster_phases([0.20, 0.10, 0.10], tight_cfg, min_hold_s=20)
+    assert (
+        str(excinfo.value)
+        == "minimum hold 20 s does not fit 3 phases within a 60 s cycle — "
+        "lower the hold or raise the cycle"
+    )
+
+
+def test_operator_hold_raises_every_short_green():
+    # y = [.10, .05, .01] at 100 s: Y = .16, G = 88 s.
+    # Proportional split (rounded): 55, 28, 6, residual -1 to the busiest ->
+    # 54, 28, 6. Phase 3 is below the 20 s hold, so it is lifted to 20 and the
+    # busiest phase pays (54 - 14 = 40).
+    plan = webster_phases(
+        [0.10, 0.05, 0.01], config, fixed_cycle_s=100, min_hold_s=20
+    )
+
+    assert plan.cycle_s == 100
+    assert plan.min_green_s == 20
+    assert [phase.green_s for phase in plan.phases] == [40, 28, 20]
 
 
 def test_empty_phase_list_zero_demand_and_name_mismatch_are_rejected():

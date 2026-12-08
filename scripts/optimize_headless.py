@@ -135,6 +135,25 @@ def _plan_line(plan) -> str:
     return line
 
 
+def _bounds_line(result: dict) -> str:
+    """Which bound shaped the plan: the operator clamps or the Webster optimum."""
+    constraints = result.get("constraints")
+    if not constraints:
+        return "Bounds : not reported by this result"
+    binding = list(constraints.get("binding") or [])
+    if not binding:
+        return (
+            "Bounds : none — Webster optimum for these counts "
+            f"(hold {constraints['min_hold_s']} s not binding)"
+        )
+    names = {
+        "min_hold": f"minimum hold {constraints['min_hold_s']} s",
+        "max_cycle": f"maximum cycle {constraints['max_cycle_s']} s",
+        "fixed_cycle": f"fixed cycle {constraints['fixed_cycle_s']} s",
+    }
+    return "Bounds : " + " + ".join(names.get(name, name) for name in binding)
+
+
 def _validation_line(validation: dict) -> str:
     """GEH status WITH its level (Task 2.12: never finer than the data)."""
     level = validation["level"]
@@ -175,6 +194,7 @@ def _report(result: dict) -> list[str]:
     lines.append(_scenario_line("Before ", result["before"]))
     lines.append(_scenario_line("After  ", result["after"]))
     lines.append(_plan_line(result["plan"]))
+    lines.append(_bounds_line(result))
     lines.append(_validation_line(result["validation"]))
     lines.append(_sanity_line(result))
     for note in result.get("notes", []):
@@ -259,6 +279,10 @@ def run(args: argparse.Namespace) -> int:
     print(f"seeds: {', '.join(str(seed) for seed in config.SEEDS)}")
     if args.cycle is not None:
         print(f"operator cycle: {args.cycle} s (split by demand, never changed)")
+    print(
+        f"operator minimum hold: "
+        f"{args.min_hold if args.min_hold is not None else config.MIN_HOLD_S} s per phase"
+    )
 
     results = []
     _log(f"[3/4] optimizing {len(selected)} period(s)")
@@ -276,6 +300,7 @@ def run(args: argparse.Namespace) -> int:
                 demand_format=counts.format,
                 assumptions=expanded.assumptions,
                 fixed_cycle_s=args.cycle,
+                min_hold_s=args.min_hold,
             )
             results.append(result)
             for line in _report(result):
@@ -291,6 +316,11 @@ def run(args: argparse.Namespace) -> int:
             "demand_format": counts.format,
             "seeds": list(config.SEEDS),
             "fixed_cycle_s": args.cycle,
+            "min_hold_s": (
+                args.min_hold
+                if args.min_hold is not None
+                else config.MIN_HOLD_S
+            ),
             "assume_ph_mix": bool(args.ph_mix),
         },
         "periods": [result_for_json(result) for result in results],
@@ -357,6 +387,16 @@ def build_parser() -> argparse.ArgumentParser:
             "and every candidate keeps it; out-of-range values are refused"
         ),
     )
+    parser.add_argument(
+        "--min-hold",
+        type=int,
+        default=None,
+        help=(
+            "minimum seconds each phase is held (default config.MIN_HOLD_S = "
+            f"{config.MIN_HOLD_S}); allowed {config.MIN_HOLD_MIN}-"
+            f"{config.MIN_HOLD_MAX}, out-of-range values are refused"
+        ),
+    )
     return parser
 
 
@@ -381,6 +421,17 @@ def main(argv: list[str] | None = None) -> int:
             f"{config.MIN_CYCLE_S}-{config.MAX_CYCLE_S} s range "
             "(config.MIN_CYCLE_S..MAX_CYCLE_S). It is not silently clamped — "
             "choose a cycle inside that range"
+        )
+        return 1
+
+    if args.min_hold is not None and not (
+        config.MIN_HOLD_MIN <= args.min_hold <= config.MIN_HOLD_MAX
+    ):
+        # Refused, never clamped: the operator chose this hold deliberately.
+        _log(
+            f"ERROR: minimum hold {args.min_hold} s is outside the allowed "
+            f"{config.MIN_HOLD_MIN}-{config.MIN_HOLD_MAX} s range. It is not "
+            "silently clamped — choose a hold inside that range"
         )
         return 1
 

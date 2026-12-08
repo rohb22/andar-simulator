@@ -12,9 +12,9 @@ Search shape
   varied — a human fixed it, so only the split is searched. A free Webster
   cycle is swept over ``C_w - 20 .. C_w + 20`` in 10 s steps, clamped to
   ``[MIN_CYCLE_S, MAX_CYCLE_S]`` and never below the K-phase floor
-  ``K × (MIN_GREEN_S + YELLOW_S + ALL_RED_S)``: shorter than that, K
-  single-approach phases cannot each get a minimum green plus clearance
-  (addendum P.2).
+  ``K × (hold + YELLOW_S + ALL_RED_S)``, where ``hold`` is the plan's own
+  ``min_green_s`` (the operator's minimum hold): shorter than that, K
+  single-approach phases cannot each get a hold plus clearance (addendum P.2).
 * **Split.** The first phase's share of the plan's own green is scaled by
   ``s ∈ {0.8, 0.9, 1.0, 1.1, 1.2}``; the remaining phases take what is left,
   renormalized proportionally to their Webster shares. So a candidate is
@@ -40,11 +40,11 @@ Webster split of the remainder for the others — without needing the ratios. At
 ``C = C_w`` and ``s = 1`` it reproduces the base plan. For the legacy two-phase
 plan this is the Task 2.7 rule unchanged (NS scaled, EW takes the rest).
 
-Every green is held at or above ``MIN_GREEN_S`` by the same proportional
-splitter Webster uses (``webster._split_greens``), which pays for the floor
-from the phases above it and keeps the cycle exact. A candidate whose cycle is
-below the K-phase floor is never emitted (AGENTS §9: enforce realistic
-constraints).
+Every green is held at or above the plan's hold (``max(MIN_GREEN_S,
+min_hold_s)``) by the same proportional splitter Webster uses
+(``webster._split_greens``), which pays for the floor from the phases above it
+and keeps the cycle exact. A candidate whose cycle is below the K-phase floor is
+never emitted (AGENTS §9: enforce realistic constraints).
 """
 
 import math
@@ -67,14 +67,22 @@ def _greens(plan: TimingPlan) -> list[int]:
 
 
 def _phase_floor_s(plan: TimingPlan, cfg) -> int:
-    """``K × (MIN_GREEN_S + yellow + all-red)``: the K-phase feasibility floor.
+    """``K × (hold + yellow + all-red)``: the K-phase feasibility floor.
 
-    Each single-approach phase needs its own minimum green and its own clearance
-    before the next approach can move (addendum P.2), so a K-phase plan cannot
-    run a shorter cycle.
+    Each single-approach phase needs its own hold and its own clearance before
+    the next approach can move (addendum P.2), so a K-phase plan cannot run a
+    shorter cycle. ``plan.min_green_s`` is the floor the plan was built with
+    (the operator's hold, or ``MIN_GREEN_S`` for a legacy two-phase template).
     """
     clearance_s = plan.yellow_s + plan.all_red_s
-    return int(math.ceil(len(plan.phases) * (int(cfg.MIN_GREEN_S) + clearance_s)))
+    return int(
+        math.ceil(len(plan.phases) * (_hold_floor(plan, cfg) + clearance_s))
+    )
+
+
+def _hold_floor(plan: TimingPlan, cfg) -> int:
+    """The per-phase green floor a plan carries: its own hold, never below config."""
+    return max(int(cfg.MIN_GREEN_S), int(plan.min_green_s))
 
 
 def _candidate_cycles(webster_plan: TimingPlan, cfg) -> list[int]:
@@ -151,7 +159,7 @@ def _make_plan(
             )
             for source, green in zip(template.phases, greens)
         ],
-        min_green_s=int(cfg.MIN_GREEN_S),
+        min_green_s=max(int(cfg.MIN_GREEN_S), int(template.min_green_s)),
         max_cycle_s=int(cfg.MAX_CYCLE_S),
     )
 
@@ -174,7 +182,7 @@ def generate_candidates(
     if max_n < 1:
         raise ValueError(f"max_n must be at least 1, got {max_n!r}")
 
-    min_green = int(cfg.MIN_GREEN_S)
+    min_green = _hold_floor(webster_plan, cfg)
     base_greens = _greens(webster_plan)
     green_base = sum(base_greens)
     if green_base <= 0:
@@ -229,11 +237,13 @@ def validate_plan(plan: TimingPlan, cfg) -> list[str]:
     """Return plain-language errors for a plan outside the allowed bounds.
 
     Checks what Task 2.7 mandates and the addendum P.2 floor adds: every green
-    at least ``MIN_GREEN_S``, the cycle inside ``[MIN_CYCLE_S, MAX_CYCLE_S]``,
-    and the cycle long enough for K single-approach phases
-    (``K × (MIN_GREEN_S + yellow + all-red)``). An empty list means valid.
+    at least the plan's hold (``max(MIN_GREEN_S, plan.min_green_s)``), the cycle
+    inside ``[MIN_CYCLE_S, MAX_CYCLE_S]``, and the cycle long enough for K
+    single-approach phases (``K × (hold + yellow + all-red)``). An empty list
+    means valid.
     """
     errors: list[str] = []
+    hold_s = _hold_floor(plan, cfg)
 
     if not (cfg.MIN_CYCLE_S <= plan.cycle_s <= cfg.MAX_CYCLE_S):
         errors.append(
@@ -242,20 +252,20 @@ def validate_plan(plan: TimingPlan, cfg) -> list[str]:
         )
 
     phase_floor_s = len(plan.phases) * (
-        int(cfg.MIN_GREEN_S) + plan.yellow_s + plan.all_red_s
+        hold_s + plan.yellow_s + plan.all_red_s
     )
     if plan.cycle_s < phase_floor_s:
         errors.append(
             f"cycle {plan.cycle_s} s is too short for {len(plan.phases)} "
-            f"single-approach phases (each needs a minimum green plus "
+            f"single-approach phases (each needs its hold plus "
             f"clearance: at least {phase_floor_s:g} s)"
         )
 
     for phase in plan.phases:
-        if phase.green_s < cfg.MIN_GREEN_S:
+        if phase.green_s < hold_s:
             errors.append(
                 f"{phase.name} green {phase.green_s} s is below the "
-                f"{cfg.MIN_GREEN_S} s minimum"
+                f"{hold_s} s minimum hold"
             )
 
     return errors

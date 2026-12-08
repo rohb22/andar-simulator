@@ -17,11 +17,12 @@ Canned arithmetic (weights ``{1, 1, 0.05}``):
           = |cycle - 55| - 14.0
 
 The AM fixture demand gives a small flow ratio, so Webster's free cycle is
-clamped to ``MIN_CYCLE_S = 45`` and the candidate cycles are ``45, 55, 65``: the
-55 s candidates therefore win, proving the pick is a comparison rather than a
-position. The fixture's junction has four approaches, so the phase plan is the
-four single-approach phases N, E, S, W (addendum P.1/P.4), and every planned
-phase carries that approach's real movements.
+floored to 56 s by the default 10 s hold (4 phases × (10 + 4) s) and the
+candidate cycles are ``56, 66, 76``: the 66 s candidates therefore win, proving
+the pick is a comparison rather than a position. The fixture's junction has
+four approaches, so the phase plan is the four single-approach phases N, E, S,
+W (addendum P.1/P.4), and every planned phase carries that approach's real
+movements.
 
 The observed/simulated counts are chosen so the GEH check is exercised for real:
 the AM rows cover one hour (3600 s) and the eval window is 1800 s, so observed
@@ -66,8 +67,8 @@ _AM_WINDOW = (7 * 3600, 8 * 3600)
 _PM_WINDOW = (17 * 3600, 18 * 3600)
 
 # The cycle the fake runner likes best; it is one of the candidate cycles of a
-# 45 s Webster plan but is NOT the base plan (which is 45 s).
-BEST_CYCLE_S = 55
+# 56 s Webster plan but is NOT the base plan (which is 56 s).
+BEST_CYCLE_S = 66
 
 
 @pytest.fixture(scope="module")
@@ -128,12 +129,13 @@ def _sim_pairs(rows: list[CountsRow]) -> dict:
 class FakeRunner:
     """Injected runner: plan-dependent canned metrics, no SUMO.
 
-    The score is ``|cycle - 55|`` plus a constant, so the optimizer can only
-    reach the right answer by comparing the candidates it evaluated.
+    The score is ``|cycle - best_cycle|`` plus a constant, so the optimizer can
+    only reach the right answer by comparing the candidates it evaluated.
     """
 
-    def __init__(self, sim_pairs: dict):
+    def __init__(self, sim_pairs: dict, best_cycle: int = BEST_CYCLE_S):
         self.sim_pairs = sim_pairs
+        self.best_cycle = best_cycle
         self.calls: list[dict] = []
 
     def __call__(
@@ -149,7 +151,7 @@ class FakeRunner:
             }
         )
         # No program means the before scenario: the worst possible number.
-        delay = 90.0 if cycle is None else float(abs(cycle - BEST_CYCLE_S) + 10)
+        delay = 90.0 if cycle is None else float(abs(cycle - self.best_cycle) + 10)
         return {
             "avg_delay_s": delay,
             "avg_queue_veh": 1.0,
@@ -208,7 +210,7 @@ def test_optimize_period_picks_the_lowest_score_candidate(
     )
 
     # The best candidate is the one the fake runner likes, not the base plan:
-    # Webster's cycle is clamped to MIN_CYCLE_S (45 s) here.
+    # Webster's cycle is floored to 56 s by the 10 s hold; 66 s is a neighbour.
     chosen = result["plan"]
     assert chosen.cycle_s == BEST_CYCLE_S
     assert result["cycle_source"] == chosen.cycle_source == "webster"
@@ -257,13 +259,24 @@ def test_optimize_period_picks_the_lowest_score_candidate(
     assert result["candidates_evaluated"] >= len(result["candidates_top10"])
     assert len(result["candidates_top10"]) <= 10
 
-    # before (no program, delay 90) vs after (|55 - 55| + 10 = 10):
+    # before (no program, delay 90) vs after (|66 - 66| + 10 = 10):
     #   before score = 90 + 1 - 25 = 66
     #   after  score = 10 + 1 - 25 = -14
     assert result["before"]["score_mean"] == pytest.approx(66.0)
     assert result["after"]["score_mean"] == pytest.approx(-14.0)
     assert result["after"]["score_mean"] < result["before"]["score_mean"]
     assert "warning" not in result
+
+    # The chosen neighbour is above the 56 s floor the default 10 s hold sets,
+    # so no bound shaped it: the result says so instead of claiming a clamp.
+    assert result["constraints"] == {
+        "min_hold_s": config.MIN_HOLD_S,
+        "max_cycle_s": config.MAX_CYCLE_S,
+        "fixed_cycle_s": None,
+        "binding": [],
+    }
+    plan_text = plans_payload([result], "Fixture crossing")["plans"][0]["text"]
+    assert "  Why: Short cycles keep delay low at this traffic volume." in plan_text
 
     # The objective, the basis and the seeds are stored with the numbers.
     assert result["weights"] == config.SCORE_WEIGHTS
@@ -412,6 +425,67 @@ def test_operator_cycle_is_held_fixed_across_every_candidate(
     # 4 interchanges * (3 s yellow + 1 s all-red) = 16 s of clearance.
     greens = {phase.name: phase.green_s for phase in result["plan"].phases}
     assert sum(greens.values()) + 16 == 180
+
+    # A human fixed the cycle, so the result names that bound and the plan text
+    # says it in one sentence (rendered verbatim by the UI).
+    assert result["constraints"]["binding"] == ["fixed_cycle"]
+    assert result["constraints"]["fixed_cycle_s"] == 180
+    text = plans_payload([result], "Fixture crossing")["plans"][0]["text"]
+    assert "  Why: Fixed cycle 180 s applied." in text
+
+
+def test_minimum_hold_shapes_the_plan_and_says_why(
+    built: tuple[Path, Path],
+) -> None:
+    """A 20 s hold raises the 4-phase floor to 96 s and every green holds 20 s.
+
+    The fake runner likes the floor cycle, so the chosen plan *is* the hold
+    bound: the result and the plan text must say so, and no candidate may run a
+    cycle below K × (hold + clearance).
+    """
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows), best_cycle=96)
+
+    result = _optimize(built, AM_PERIOD, rows, runner, min_hold_s=20)
+
+    assert result["status"] == "complete"
+    chosen = result["plan"]
+    # 4 phases * (20 s hold + 4 s clearance) = 96 s.
+    assert chosen.cycle_s == 96
+    assert all(phase.green_s >= 20 for phase in chosen.phases)
+    assert sum(phase.green_s for phase in chosen.phases) + 16 == 96
+
+    assert result["constraints"] == {
+        "min_hold_s": 20,
+        "max_cycle_s": config.MAX_CYCLE_S,
+        "fixed_cycle_s": None,
+        "binding": ["min_hold"],
+    }
+    # No simulated candidate program was shorter than the hold floor.
+    assert all(
+        call["cycle"] is None or call["cycle"] >= 96 for call in runner.calls
+    )
+
+    plan = plans_payload([result], "Fixture crossing")["plans"][0]
+    assert "  Why: Minimum hold 20 s applied — the cycle grew to fit it." in (
+        plan["text"]
+    )
+    # The Additive constraints block travels with the plan payload.
+    assert plan["constraints"]["binding"] == ["min_hold"]
+
+
+def test_a_hold_outside_the_operator_range_is_refused(
+    built: tuple[Path, Path],
+) -> None:
+    """Never clamped silently: 6 s and 41 s raise a plain ValueError."""
+    rows = _movements(_AM_WINDOW)
+    for hold in (6, 41):
+        with pytest.raises(ValueError) as excinfo:
+            _optimize(
+                built, AM_PERIOD, rows, FakeRunner(_sim_pairs(rows)),
+                min_hold_s=hold,
+            )
+        assert "outside the allowed 7-40 s range" in str(excinfo.value)
 
 
 def test_simple_format_result_carries_the_basis_and_assumptions(

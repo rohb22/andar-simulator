@@ -20,6 +20,12 @@ exactly one approach, so "all turns allowed" is safe by construction and the
 phase name comes from the stored/default phase plan ("Northbound",
 "Arm 201", or the operator's own name).
 
+Both carry the cycle line and — when the result says which bound shaped it —
+a ``Why:`` sentence directly after it: "Short cycles keep delay low at this
+traffic volume.", "Minimum hold 20 s applied — the cycle grew to fit it.",
+"Fixed cycle 180 s applied." or the maximum-cycle wording. The sentence is
+generated from the result's ``constraints.binding``, never invented here.
+
 Both end with three footer lines, in this order, never omitted:
 
 * ``Source:`` — the numbers come from microsimulation, not a field survey
@@ -82,6 +88,7 @@ def enforcer_plan_text(period_result: dict, name: str = "Intersection") -> str:
             for index, phase in enumerate(_phases(plan), start=1)
         ],
         "  " + _cycle_line(plan),
+        *_why_lines(period_result),
         _expected_line(period_result),
     ]
     return "\n".join(_with_assumptions_and_footer(period_result, lines))
@@ -105,6 +112,7 @@ def signalized_plan_text(period_result: dict, name: str = "Intersection") -> str
             for index, phase in enumerate(_phases(plan), start=1)
         ],
         "  " + _cycle_line(plan),
+        *_why_lines(period_result),
         _expected_line(period_result),
     ]
     return "\n".join(_with_assumptions_and_footer(period_result, lines))
@@ -157,36 +165,43 @@ def plans_payload(optimize_results: list, project_name: str) -> dict:
         )
         before = _metrics_mean(result, "before")
         after = _metrics_mean(result, "after")
-        plans.append(
-            {
-                "period_id": result["period_id"],
-                "period_label": result["period_label"],
-                "window": result["window"],
-                "kind": kind,
-                "plan": _plan_dict(result["plan"]),
-                "text": text,
-                "before": before,
-                "after": after,
-                # After minus before: lower delay/queue and higher throughput
-                # are improvements, so the sign says it without extra wording.
-                "improvement": {
-                    "delay_delta_s": _delta(after, before, "avg_delay_s"),
-                    "queue_delta_veh": _delta(after, before, "avg_queue_veh"),
-                    "throughput_delta_vph": _delta(
-                        after, before, "throughput_vph"
-                    ),
-                },
-                "validation": result["validation"],
-                "demand_basis": result["demand_basis"],
-                "assumptions": [
-                    _assumption_dict(assumption)
-                    for assumption in result.get("assumptions") or []
-                ],
-                "objective": OBJECTIVE_TEXT,
-                "weights": dict(result["weights"]),
-                "generated_at": generated_at,
+        entry = {
+            "period_id": result["period_id"],
+            "period_label": result["period_label"],
+            "window": result["window"],
+            "kind": kind,
+            "plan": _plan_dict(result["plan"]),
+            "text": text,
+            "before": before,
+            "after": after,
+            # After minus before: lower delay/queue and higher throughput
+            # are improvements, so the sign says it without extra wording.
+            "improvement": {
+                "delay_delta_s": _delta(after, before, "avg_delay_s"),
+                "queue_delta_veh": _delta(after, before, "avg_queue_veh"),
+                "throughput_delta_vph": _delta(
+                    after, before, "throughput_vph"
+                ),
+            },
+            "validation": result["validation"],
+            "demand_basis": result["demand_basis"],
+            "assumptions": [
+                _assumption_dict(assumption)
+                for assumption in result.get("assumptions") or []
+            ],
+            "objective": OBJECTIVE_TEXT,
+            "weights": dict(result["weights"]),
+            "generated_at": generated_at,
+        }
+        # Additive: which bound shaped the cycle. Absent on results stored
+        # before operator clamps existed, so old payloads stay as they were.
+        constraints = result.get("constraints")
+        if constraints is not None:
+            entry["constraints"] = {
+                **constraints,
+                "binding": list(constraints.get("binding") or []),
             }
-        )
+        plans.append(entry)
     return {"generated_at": generated_at, "project": project_name, "plans": plans}
 
 
@@ -244,6 +259,37 @@ def _cycle_line(plan: dict) -> str:
         f"Cycle: {plan['cycle_s']} seconds + {clearance} seconds "
         "clearance per change"
     )
+
+
+def _why_lines(period_result: dict) -> list[str]:
+    """The ``Why:`` sentence, or nothing for a result with no constraints.
+
+    The sentence names the bound that shaped the cycle. It is generated here,
+    from the result's own ``constraints``, so the UI renders it verbatim and
+    cannot reword a claim the optimizer did not make. A result stored before
+    operator clamps existed carries no ``constraints``: it gets no sentence
+    rather than an invented rationale.
+    """
+    constraints = period_result.get("constraints")
+    if not constraints:
+        return []
+
+    binding = list(constraints.get("binding") or [])
+    fixed = constraints.get("fixed_cycle_s")
+    if "fixed_cycle" in binding and fixed is not None:
+        return [f"  Why: Fixed cycle {int(fixed)} s applied."]
+    if "min_hold" in binding:
+        hold = int(constraints["min_hold_s"])
+        return [
+            f"  Why: Minimum hold {hold} s applied — the cycle grew to fit it."
+        ]
+    if "max_cycle" in binding:
+        cycle = int(constraints["max_cycle_s"])
+        return [
+            f"  Why: Maximum cycle {cycle} s applied — the traffic needs the "
+            "longest allowed cycle."
+        ]
+    return ["  Why: Short cycles keep delay low at this traffic volume."]
 
 
 def _metric_mean(period_result: dict, section: str, metric: str) -> float:

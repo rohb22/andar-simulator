@@ -31,6 +31,14 @@ YELLOW_S = 3.0
 ALL_RED_S = 1.0
 # Minimum green time per phase, seconds. GUESS — see docs/assumptions.md.
 MIN_GREEN_S = 7
+# Default operator clamp: how long each direction is held, seconds. The field
+# floor an enforcer-timed phase needs in practice; a lower Webster green is
+# mathematically valid but not executable by a person waving traffic.
+MIN_HOLD_S = 10
+# Allowed operator range for that hold, seconds (7 s is the field floor,
+# 40 s is the longest hold the tool accepts before a cycle no longer fits).
+MIN_HOLD_MIN = 7
+MIN_HOLD_MAX = 40
 # Minimum cycle length, seconds. GUESS — see docs/assumptions.md.
 MIN_CYCLE_S = 45
 # Maximum cycle length, seconds. GUESS — see docs/assumptions.md.

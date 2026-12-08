@@ -28,7 +28,9 @@ simulated — it is listed in ``skipped_periods`` with the AGENTS.md §7 message
 (``POST /simulate`` refuses it upfront with ``409 PRECONDITION`` instead, because
 a single-period request cannot return a plan-less result). An operator-set cycle
 outside ``config.MIN_CYCLE_S..MAX_CYCLE_S`` is refused with ``400 VALIDATION``,
-never clamped (Task 2.6/2.13 rule).
+never clamped (Task 2.6/2.13 rule). An operator minimum hold outside
+``MIN_HOLD_MIN..MIN_HOLD_MAX``, or one that cannot fit the phase count inside the
+requested/maximum cycle, is refused the same way with a plain message.
 
 Job functions hold one process-wide simulation lock (``_sim_lock``): jobs still
 get their own worker thread, but only one SUMO workload runs at a time, because
@@ -38,6 +40,7 @@ the Phase-2 evaluator's scratch run folders do not include the project id.
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from datetime import datetime
@@ -69,7 +72,9 @@ from app.optimize.evaluate import (
     evaluate_plan,
 )
 from app.optimize.optimizer import (
+    _load_phase_plan,
     _validation as period_validation,
+    curation_for_project,
     effective_junction_id,
     normalise_net_for_cache,
     optimize_period,
@@ -134,6 +139,9 @@ class OptimizeBody(BaseModel):
     seeds: int | None = None
     cycle_s: int | None = None
     period_cycles: dict[str, int] | None = None
+    # Operator clamp: the shortest hold each phase may get, seconds. Out of
+    # config.MIN_HOLD_MIN..MIN_HOLD_MAX is refused with 400, never clamped.
+    min_hold_s: int | None = None
 
 
 class Job(BaseModel):
@@ -302,6 +310,57 @@ def _cycle_checks(
                 f"{label} = {value} s is outside the allowed {_period_bounds()} "
                 f"range (config.MIN_CYCLE_S..MAX_CYCLE_S). It is not silently "
                 "clamped — choose a cycle inside that range"
+            )
+    return None
+
+
+def _phase_count(project: dict, project_id: str) -> int:
+    """How many single-approach phases the project's plan has (for feasibility).
+
+    The same plan the optimizer will split: the stored ``net/phases.json`` or
+    the per-approach default derived from the curation. Read here so an
+    infeasible minimum hold is a ``400`` before a job is queued, exactly like an
+    out-of-range cycle.
+    """
+    net_path = _net_path(project_id)
+    net = load_net(net_path)
+    junction_id = effective_junction_id(project, net)
+    document, _arms, _tokens = curation_for_project(net, net_path, junction_id)
+    return len(_load_phase_plan(net, junction_id, net_path, document).phases)
+
+
+def _hold_checks(
+    min_hold_s: int | None,
+    cycle_s: int | None,
+    period_cycles: dict[str, int],
+    requested: list[str],
+    phase_count: int,
+) -> str | None:
+    """Refuse an unusable minimum hold plainly — never clamp it.
+
+    Two rules: the hold must be inside ``MIN_HOLD_MIN..MIN_HOLD_MAX``, and
+    ``K × (hold + clearance)`` must fit the cycle the period will actually run
+    (the operator's fixed cycle when given, otherwise ``MAX_CYCLE_S``). Returns
+    an error message, or ``None`` when every requested period is feasible.
+    """
+    if min_hold_s is None:
+        return None
+    if not cfg.MIN_HOLD_MIN <= min_hold_s <= cfg.MIN_HOLD_MAX:
+        return (
+            f"min_hold_s = {min_hold_s} s is outside the allowed "
+            f"{cfg.MIN_HOLD_MIN}-{cfg.MIN_HOLD_MAX} s range. It is not silently "
+            "clamped — choose a hold inside that range"
+        )
+
+    clearance_s = cfg.YELLOW_S + cfg.ALL_RED_S
+    need_s = math.ceil(phase_count * (min_hold_s + clearance_s))
+    for period_id in requested:
+        fixed = period_cycles.get(period_id, cycle_s)
+        limit = cfg.MAX_CYCLE_S if fixed is None else min(fixed, cfg.MAX_CYCLE_S)
+        if need_s > limit:
+            return (
+                f"minimum hold {min_hold_s} s does not fit {phase_count} phases "
+                f"within a {int(limit)} s cycle — lower the hold or raise the cycle"
             )
     return None
 
@@ -572,6 +631,7 @@ def _build_optimize_fn(
     seeds: list[int],
     cycle_s: int | None,
     period_cycles: dict[str, int],
+    min_hold_s: int | None = None,
 ) -> Callable[[job_runner.ProgressCallback], JobResult]:
     """The `POST /optimize` job body: one plan per requested complete period."""
     project_id = project["id"]
@@ -631,6 +691,7 @@ def _build_optimize_fn(
                     demand_format=counts.format,
                     assumptions=expanded.assumptions,
                     fixed_cycle_s=period_cycles.get(period_id, cycle_s),
+                    min_hold_s=min_hold_s,
                     progress_cb=period_progress,
                 )
                 raw_results.append(result)
@@ -742,6 +803,17 @@ def optimize_project(project_id: str, body: OptimizeBody):
     message = _cycle_checks(body.cycle_s, body.period_cycles)
     if message is not None:
         return _invalid(message)
+    period_cycles = dict(body.period_cycles or {})
+    if body.min_hold_s is not None:
+        message = _hold_checks(
+            body.min_hold_s,
+            body.cycle_s,
+            period_cycles,
+            requested,
+            _phase_count(project, project_id),
+        )
+        if message is not None:
+            return _invalid(message)
     seeds, message = _seed_checks(body.seeds)
     if message is not None:
         return _invalid(message)
@@ -756,7 +828,8 @@ def optimize_project(project_id: str, body: OptimizeBody):
                 requested,
                 seeds,
                 body.cycle_s,
-                dict(body.period_cycles or {}),
+                period_cycles,
+                body.min_hold_s,
             ),
         )
     except job_runner.JobConflict as conflict:

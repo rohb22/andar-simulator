@@ -5,6 +5,7 @@ average rate of the bins actually counted for it, scaled onto the capped
 warm-up + evaluation window that will be simulated.
 """
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -14,7 +15,14 @@ from app.config import PERIODS
 from app.demand.csv_parse import CountsRow, parse_counts
 from app.demand.expand import expand_counts
 from app.demand.flows import FlowBuildError, build_period_flows
-from app.sim.network import junction_approaches, load_net, turn_pairs
+from app.sim.network import (
+    junction_approaches,
+    junction_movements,
+    load_net,
+    turn_pairs,
+)
+from app.sim.run import SimRunner
+from app.sim.vtypes import write_vtypes
 
 # Junction id recorded in Task 1.2 for backend/tests/fixtures/crossing.osm.xml.
 JUNCTION_ID = "1"
@@ -128,6 +136,52 @@ def test_unmapped_approach_raises_with_valid_labels_and_mapping_hint(net, tmp_pa
     assert "'NE'" in message
     # Nothing was written: a half-built routes file must never be simulated.
     assert not (tmp_path / "bad.xml").exists()
+
+
+def test_user_named_arms_get_valid_unique_sumo_ids(net, fixture_net, tmp_path):
+    # Curated arm names come from humans and contain spaces ("Charoen Rat
+    # Road"), which SUMO rejects inside an XML id. Every emitted flow id must be
+    # a valid, unique SUMO id; display names are unaffected.
+    arms = {
+        approach.label: approach.edge_id
+        for approach in junction_approaches(net, JUNCTION_ID)
+    }
+    approach_edges = {
+        "Charoen Rat Road": arms["N"],
+        "Charoen  Rat Road": arms["E"],  # extra space collapses: same slug as first
+    }
+    rows = [
+        _row("Charoen Rat Road", "T", "car", 7, 8, 300),
+        _row("Charoen  Rat Road", "T", "car", 7, 8, 120),
+    ]
+
+    out_path = build_period_flows(
+        net, JUNCTION_ID, rows, AM_PEAK, warmup_s=0, eval_s=60,
+        out_path=tmp_path / "curated.xml",
+        movements=junction_movements(net, JUNCTION_ID),
+        approach_edges=approach_edges,
+    )
+
+    flows = _flows(out_path)
+    assert len(flows) == 2
+    ids = [flow.get("id") for flow in flows]
+    assert all(re.fullmatch(r"[A-Za-z0-9_.-]+", flow_id) for flow_id in ids), ids
+    assert len(ids) == len(set(ids)), ids
+    # Both names slugify to the same base, so the collision gets a stable suffix.
+    assert ids == ["f_Charoen_Rat_Road_T_car", "f_Charoen_Rat_Road_T_car_2"]
+
+    # The real check: SUMO accepts the file (it aborted on the invalid id before).
+    output = SimRunner().run(
+        net_path=fixture_net,
+        routes_path=out_path,
+        additional_paths=[write_vtypes(tmp_path / "vtypes.add.xml")],
+        out_dir=tmp_path / "run",
+        seed=1,
+        begin_s=0,
+        end_s=60,
+    )
+    assert output.returncode == 0, output.stderr_tail
+    assert "Invalid flow id" not in output.stderr_tail
 
 
 def test_expanded_simple_approach_counts_build_am_flows(net, fixture_net, tmp_path):

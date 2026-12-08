@@ -327,6 +327,60 @@ def test_optimize_with_out_of_range_cycle_is_400_and_creates_no_job(
     assert db.list_jobs(None, data_dir / "app.db") == []
 
 
+def test_optimize_with_out_of_range_min_hold_is_400_and_creates_no_job(
+    ready_project: dict, data_dir: Path
+) -> None:
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize", json={"min_hold_s": 50}
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error"]["code"] == "VALIDATION"
+    assert "7-40 s range" in body["error"]["message"]
+    assert "not silently" in body["error"]["message"]
+    assert db.list_jobs(None, data_dir / "app.db") == []
+
+
+def test_optimize_with_infeasible_hold_inside_a_fixed_cycle_is_400(
+    ready_project: dict, data_dir: Path
+) -> None:
+    """4 phases × (20 s hold + 4 s clearance) = 96 s cannot fit a 45 s cycle."""
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize",
+        json={"min_hold_s": 20, "cycle_s": 45},
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error"]["code"] == "VALIDATION"
+    assert body["error"]["message"] == (
+        "minimum hold 20 s does not fit 4 phases within a 45 s cycle — "
+        "lower the hold or raise the cycle"
+    )
+    assert db.list_jobs(None, data_dir / "app.db") == []
+
+
+def test_optimize_passes_the_minimum_hold_to_the_optimizer(
+    ready_project: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict = {}
+
+    def fake_optimize_period(net_path, plain_prefix, junction_id, rows, period,
+                             conf, cache, **kwargs):
+        seen.update(kwargs)
+        return _fake_complete_result(period)
+
+    monkeypatch.setattr(jobs_api, "optimize_period", fake_optimize_period)
+
+    response = client.post(
+        f"/projects/{ready_project['id']}/optimize",
+        json={"periods": ["am_peak"], "min_hold_s": 20},
+    )
+    assert response.status_code == 202, response.text
+    done = _wait(response.json()["id"])
+    assert done["status"] == "done", done
+    assert seen["min_hold_s"] == 20
+
+
 def test_unknown_job_is_404(data_dir: Path) -> None:
     response = client.get("/jobs/j_deadbeef")
     assert response.status_code == 404

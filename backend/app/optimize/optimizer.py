@@ -19,7 +19,9 @@ One call per period, reusing the modules that own each step:
    the plan's movements are attached to each `TimingPhase` so the TLS writer
    greens exactly the stored movements (without them the program would be
    all-red). A saturated intersection is clamped to ``cfg.MAX_CYCLE_S`` and
-   flagged, never silently presented as feasible.
+   flagged, never silently presented as feasible. The operator's minimum hold is
+the floor of every green, so a low-demand plan grows its cycle to fit K holds
+plus clearance instead of asking an enforcer for a 7 s hold.
 5. **Candidates** — ``candidates.generate_candidates`` (Task 2.7), each
    evaluated across the same seeds; the **lowest mean score** wins. An
    operator-set cycle stays fixed (Task 2.7 never varies it), so only the split
@@ -36,6 +38,9 @@ Honesty carried with every result (AGENTS.md §7, §9, §10):
   a result built on assumed splits says so;
 * ``cycle_source`` — ``"webster"`` or ``"operator"``, so a reader can tell who
   chose the cycle;
+* ``constraints`` — ``min_hold_s`` / ``max_cycle_s`` / ``fixed_cycle_s`` and the
+  ``binding`` list naming the bounds that actually shaped the chosen plan
+  (empty = Webster optimum), so the plan can say *why* its cycle is that length;
 * ``phases`` — the phase plan the split was built from (``name`` +
   ``movements`` per phase), so a result can be traced to its phase list;
 * ``warning`` — present only when no candidate beat the before scenario.
@@ -129,6 +134,7 @@ def optimize_period(
     demand_format: str = "full",
     assumptions: list = [],
     fixed_cycle_s: int | None = None,
+    min_hold_s: int | None = None,
     progress_cb=None,
 ) -> dict:
     """Optimize one ``config.PERIODS`` entry; return the result dict.
@@ -138,7 +144,10 @@ def optimize_period(
     `demand_format` is the *upload's* format and decides the GEH granularity and
     the reported ``demand_basis``. `assumptions` is carried verbatim into the
     result. `fixed_cycle_s` is an operator-set cycle (e.g. 180 s): Webster then
-    only splits it and every candidate keeps it.
+    only splits it and every candidate keeps it. `min_hold_s` is the operator's
+    minimum hold per phase (default ``cfg.MIN_HOLD_S``): it is a floor on every
+    phase green, so the cycle grows to fit K holds plus clearance and the result
+    says which bound shaped the plan (``constraints.binding``).
 
     `runner` follows the Task 2.10 contract (``None`` = run SUMO), so tests can
     inject canned metrics. `cache` is the Task 2.11 run cache (``None`` = off).
@@ -165,6 +174,7 @@ def optimize_period(
             f"unknown demand format {demand_format!r}; expected one of "
             + ", ".join(_SUPPORTED_FORMATS)
         )
+    hold_s = _hold_floor(cfg, min_hold_s)
 
     started = time.perf_counter()
     period_id, label, window_start, window_end = period
@@ -254,6 +264,7 @@ def optimize_period(
         covered_seconds,
         cfg,
         fixed_cycle_s,
+        hold_s,
         arm_list,
         tokens,
     )
@@ -356,6 +367,7 @@ def optimize_period(
         "plan": best_plan,
         "phases": _phases_used(phase_plan),
         "cycle_source": best_plan.cycle_source,
+        "constraints": _constraints(cfg, best_plan, fixed_cycle_s, hold_s),
         "saturated": saturated,
         "candidates_top10": top,
         "candidates_evaluated": len(evaluations),
@@ -381,6 +393,55 @@ def optimize_period(
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
+
+
+def _hold_floor(cfg, min_hold_s: int | None) -> int:
+    """The effective per-phase hold: the request, or the config default.
+
+    Out of the allowed ``MIN_HOLD_MIN..MIN_HOLD_MAX`` range is a caller error,
+    never a silent clamp (AGENTS.md §14): the API turns it into ``400`` and the
+    CLI refuses it. ``MIN_GREEN_S`` can only raise the floor, never lower it.
+    """
+    hold = int(cfg.MIN_HOLD_S) if min_hold_s is None else int(min_hold_s)
+    low = int(getattr(cfg, "MIN_HOLD_MIN", hold))
+    high = int(getattr(cfg, "MIN_HOLD_MAX", hold))
+    if not low <= hold <= high:
+        raise ValueError(
+            f"minimum hold {hold} s is outside the allowed {low}-{high} s range "
+            "— choose a hold inside that range"
+        )
+    return max(int(cfg.MIN_GREEN_S), hold)
+
+
+def _constraints(cfg, plan, fixed_cycle_s, hold_s: int) -> dict:
+    """Which bounds actually shaped the chosen plan, in plain keys.
+
+    ``binding`` is empty when the plan is the Webster optimum: no operator clamp
+    or maximum cycle held it. A minimum hold binds when the chosen cycle is the
+    K-hold floor or a phase sits exactly on the hold; a maximum cycle binds when
+    the chosen cycle is the configured ceiling; a fixed cycle always binds,
+    because a human chose it.
+    """
+    binding: list[str] = []
+    if fixed_cycle_s is not None:
+        binding.append("fixed_cycle")
+    else:
+        clearance_s = plan.yellow_s + plan.all_red_s
+        floor_cycle = int(round(len(plan.phases) * (hold_s + clearance_s)))
+        if hold_s > int(cfg.MIN_GREEN_S) and (
+            plan.cycle_s == floor_cycle
+            or any(phase.green_s == hold_s for phase in plan.phases)
+        ):
+            binding.append("min_hold")
+        if int(plan.cycle_s) == int(cfg.MAX_CYCLE_S):
+            binding.append("max_cycle")
+
+    return {
+        "min_hold_s": int(hold_s),
+        "max_cycle_s": int(cfg.MAX_CYCLE_S),
+        "fixed_cycle_s": fixed_cycle_s,
+        "binding": binding,
+    }
 
 
 def _demand_basis(demand_format: str) -> str:
@@ -629,6 +690,7 @@ def _webster_plan(
     covered_seconds,
     cfg,
     fixed_cycle_s,
+    min_hold_s,
     arm_list,
     tokens,
 ):
@@ -638,7 +700,8 @@ def _webster_plan(
     (``phase_y_for_plan``): the token→edge map comes from the curated entering
     arms, the PCU rates from the period's rows. Only kept arms are mapped, so an
     excluded edge can never contribute demand to a green split. The operator
-    cycle, when given, is split and never changed.
+    cycle, when given, is split and never changed; `min_hold_s` is the floor
+    every phase green is held to.
 
     A saturated intersection (``WebsterUnsatError``) is retried at
     ``cfg.MAX_CYCLE_S`` and flagged ``saturated``: the honest response to
@@ -668,7 +731,11 @@ def _webster_plan(
         return (
             _with_movements(
                 webster_phases(
-                    phase_y, cfg, fixed_cycle_s=fixed_cycle_s, names=names
+                    phase_y,
+                    cfg,
+                    fixed_cycle_s=fixed_cycle_s,
+                    names=names,
+                    min_hold_s=min_hold_s,
                 ),
                 phase_plan,
             ),
@@ -691,7 +758,11 @@ def _webster_plan(
 
     try:
         plan = webster_phases(
-            phase_y, cfg, fixed_cycle_s=cfg.MAX_CYCLE_S, names=names
+            phase_y,
+            cfg,
+            fixed_cycle_s=cfg.MAX_CYCLE_S,
+            names=names,
+            min_hold_s=min_hold_s,
         )
     except WebsterUnsatError as error:
         return {

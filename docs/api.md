@@ -131,12 +131,20 @@ class TimingPlan(BaseModel):
     cycle_s: int; yellow_s: float; all_red_s: float
     cycle_source: Literal["webster", "operator"]  # operator = human-set cycle, we split it
     phases: list[Phase]                      # K named movement groups (K >= 1)
-    min_green_s: int; max_cycle_s: int
+    min_green_s: int                         # the floor used = max(MIN_GREEN_S, min hold)
+    max_cycle_s: int
+
+class TimingConstraints(BaseModel):
+    # Which bounds actually shaped the chosen plan. binding == [] means the
+    # plain Webster optimum; values name the bounds that bound it.
+    min_hold_s: int; max_cycle_s: int; fixed_cycle_s: int | None
+    binding: list[Literal["min_hold", "max_cycle", "fixed_cycle"]]
 
 class PlanOutput(BaseModel):
     period_id: str; period_label: str; window: str
     kind: Literal["signalized", "enforcer"]
     plan: TimingPlan
+    constraints: TimingConstraints | None    # additive; absent on older stored results
     text: str                                # human-executable plan text
     before: Metrics; after: Metrics
     improvement: dict[str, float]            # delay_delta_s, queue_delta_veh, throughput_delta_vph
@@ -314,10 +322,13 @@ be empty; movements may deliberately be left unassigned (reported, never green).
 multi-approach phase (plain message naming the offending movement).
 
 `POST /optimize` and `POST /simulate` use the stored phase plan when present;
-otherwise the per-approach default. Constraints: per-phase minimum green and
-clearance per phase change; the minimum feasible cycle is
-`K × (minimum green + clearance)`. The operator-set cycle (when given) is
-split across the phases by demand, never changed.
+otherwise the per-approach default. Constraints: each phase is held at least
+the operator's minimum hold (`min_hold_s`, default `config.MIN_HOLD_S = 10 s`,
+allowed 7–40 s) and the configured minimum green; clearance follows every phase
+change. The minimum feasible cycle is `K × (hold + clearance)`. The
+operator-set cycle (when given) is split across the phases by demand, never
+changed; when it is shorter than `K × (hold + clearance)` the request is refused
+(see `POST /optimize`).
 
 ### POST /projects/{id}/network/edits
 Body: `{"ops": [EditOp]}` — the **full, complete** ops list (not a delta).
@@ -391,15 +402,24 @@ Preconditions: network + demand ready (`409 PRECONDITION` otherwise).
 
 ### POST /projects/{id}/optimize
 Body: `{"periods": ["am_peak", "pm_peak"], "seeds": 3, "cycle_s": 180,
-"period_cycles": {"am_peak": 180, "night": 120}}` — all optional.
+"period_cycles": {"am_peak": 180, "night": 120}, "min_hold_s": 20}` — all
+optional.
 Defaults: **every period in the stored demand summary** — `no_data` periods are
 skipped and listed in `result.skipped_periods`, never simulated with invented
-demand; `seeds` = config default (max 5); cycle chosen by Webster unless set.
+demand; `seeds` = config default (max 5); cycle chosen by Webster unless set;
+`min_hold_s` = `config.MIN_HOLD_S` (10 s).
 `cycle_s` fixes the cycle for every period in the request; `period_cycles`
 overrides per period — the ANDAR field workflow (the operator sets the cycle,
 e.g. 180 s, and the optimizer splits it across the phase plan's phases by
 demand; results carry `plan.cycle_source = "operator"`). Bounds still apply
 (`MIN_CYCLE_S..MAX_CYCLE_S`).
+`min_hold_s` is the operator clamp on how long each direction is held: every
+phase green is at least that long, so the cycle grows to `K × (hold +
+clearance)` when demand alone would choose a shorter one. It must be inside
+`config.MIN_HOLD_MIN..MIN_HOLD_MAX` (7–40 s); a hold that cannot fit the phase
+count inside the requested cycle (or `MAX_CYCLE_S`) is refused with a plain
+`400 VALIDATION` message ("minimum hold X s does not fit K phases within a Y s
+cycle — lower the hold or raise the cycle"). Never silently clamped.
 
 `202` → Job. `result` on done:
 ```json

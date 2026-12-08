@@ -22,19 +22,23 @@ Both share the same Webster physics:
   ``[MIN_CYCLE_S, MAX_CYCLE_S]``; or an **operator-fixed** cycle, which is used
   as given and never recomputed (ANDAR operators often fix the cycle at the
   junction and only need the split), marked ``cycle_source="operator"``;
-* the green split proportional to the per-phase flow ratios, with a
-  minimum-green floor (the other phases are recomputed so the cycle stays
-  consistent with the requested ``C``).
+* the green split proportional to the per-phase flow ratios, with an operator
+  **minimum hold** floor (default ``cfg.MIN_HOLD_S``; the configured
+  ``MIN_GREEN_S`` can only raise it). ``min_hold_s`` is the clamp an operator
+  sets when local practice needs longer holds; the other phases are recomputed
+  so the cycle stays consistent with the requested ``C``.
 
 The K-phase plan also has a **feasibility floor** on the cycle:
-``min_cycle = K × (MIN_GREEN_S + YELLOW_S + ALL_RED_S)``. A single-approach
-phase serves one approach, so each of the K phases needs its own minimum green
+``min_cycle = K × (floor + YELLOW_S + ALL_RED_S)``. A single-approach
+phase serves one approach, so each of the K phases needs its own hold
 *and* its own clearance interval before the next approach can move; below that
 cycle the phases cannot all get a usable green. The floor is applied to a free
 Webster cycle (``C = max(C, min_cycle)``); an operator-set cycle is never
 silently raised — a cycle shorter than the floor is refused, exactly as the
 two-phase code refuses a cycle too short for two minimum greens
-(``WebsterUnsatError``).
+(``WebsterUnsatError``). A hold that cannot fit K phases inside ``MAX_CYCLE_S``
+at all is a caller error (``ValueError``) with a plain instruction to lower the
+hold or raise the cycle.
 
 Model assumptions (the tasks that own each number record them in
 ``docs/assumptions.md``):
@@ -365,13 +369,17 @@ def webster_phases(
     cfg,
     fixed_cycle_s: int | None = None,
     names: list[str] | None = None,
+    min_hold_s: int | None = None,
 ) -> TimingPlan:
     """Compute the K-phase cycle and green split (addendum Task P.2).
 
     ``phase_y`` holds one flow ratio per phase, in plan order (see
     ``phase_y_for_plan``). ``cfg`` is the ``app.config`` module (or a stand-in
     exposing ``YELLOW_S``, ``ALL_RED_S``, ``MIN_GREEN_S``, ``MIN_CYCLE_S`` and
-    ``MAX_CYCLE_S``), so tests can exercise constraint edges.
+    ``MAX_CYCLE_S``), so tests can exercise constraint edges. ``min_hold_s`` is
+    the operator's clamp (default ``cfg.MIN_HOLD_S``, or ``MIN_GREEN_S`` when a
+    stand-in config has no hold): every phase is held at least this long, so it
+    replaces ``MIN_GREEN_S`` as the floor of the green assembly.
 
     With ``K = len(phase_y)``:
 
@@ -383,13 +391,18 @@ def webster_phases(
     * free cycle ``C = (1.5 L + 5) / (1 - Y)`` clamped to
       ``[MIN_CYCLE_S, MAX_CYCLE_S]``; an operator cycle is used exactly and an
       out-of-range one is a caller error (``ValueError``, never clamped);
-    * ``C = max(C, K × (MIN_GREEN_S + YELLOW_S + ALL_RED_S))`` — each
-      single-approach phase needs a minimum green plus its own clearance, so a
-      shorter cycle cannot serve K phases. An operator cycle below that floor
-      is refused (``WebsterUnsatError``), never silently raised;
-    * ``g_i = round(G × phase_y_i / Y)`` with ``G = C - L``, floored at
-      ``MIN_GREEN_S`` (the phases above the floor pay for the lift, so the
-      cycle stays exactly ``C``).
+    * ``C = max(C, K × (floor + YELLOW_S + ALL_RED_S))`` — each single-approach
+      phase needs its floor (``max(MIN_GREEN_S, min_hold_s)``) plus its own
+      clearance, so a shorter cycle cannot serve K phases. An operator cycle
+      below that floor is refused (``WebsterUnsatError``), never silently
+      raised;
+    * ``g_i = round(G × phase_y_i / Y)`` with ``G = C - L``, floored at the
+      floor (the phases above the floor pay for the lift, so the cycle stays
+      exactly ``C``).
+
+    A floor that cannot fit the longest allowed cycle raises ``ValueError`` with
+    a plain message ("minimum hold X s does not fit K phases within a Y s
+    cycle"): the operator must lower the hold or raise the cycle.
 
     ``names`` must match ``phase_y`` in length; it defaults to
     ``"Phase 1"…"Phase K"`` until the operator names the phases. The phases are
@@ -438,15 +451,20 @@ def webster_phases(
     # Whole seconds, so the returned greens always add back up to the cycle.
     lost_int = int(round(lost_s))
 
-    min_green = int(cfg.MIN_GREEN_S)
-    # Each single-approach phase needs its own minimum green and clearance, so
-    # K phases need at least this cycle (docs/assumptions.md C1).
+    # The operator's hold is the floor of every green: a phase held 7 s is
+    # mathematically fine but not executable by a person, so the configured
+    # minimum green can only raise it, never lower it.
+    configured_hold = getattr(cfg, "MIN_HOLD_S", cfg.MIN_GREEN_S)
+    hold_s = int(configured_hold) if min_hold_s is None else int(min_hold_s)
+    min_green = max(int(cfg.MIN_GREEN_S), hold_s)
+    # Each single-approach phase needs its floor and clearance, so K phases
+    # need at least this cycle (docs/assumptions.md C1).
     min_cycle_s = phase_count * min_green + lost_int
     if min_cycle_s > cfg.MAX_CYCLE_S:
         raise ValueError(
-            f"{phase_count} single-approach phases need a cycle of at least "
-            f"{min_cycle_s} s, more than MAX_CYCLE_S = {cfg.MAX_CYCLE_S} s — "
-            "this junction cannot be served one approach per phase"
+            f"minimum hold {min_green} s does not fit {phase_count} phases "
+            f"within a {int(cfg.MAX_CYCLE_S)} s cycle — lower the hold or "
+            "raise the cycle"
         )
 
     if fixed_cycle_s is None:
@@ -470,11 +488,11 @@ def webster_phases(
             raise WebsterUnsatError(
                 f"operator cycle {cycle_s} s is too short for {phase_count} "
                 f"single-approach phases plus clearance (needs at least "
-                f"{min_cycle_s} s: {phase_count} × ({min_green} s minimum "
-                "green + yellow + all-red))"
+                f"{min_cycle_s} s: {phase_count} × ({min_green} s hold + "
+                "yellow + all-red))"
             )
         # Free cycle: raise it to the K-phase feasibility floor. This is a
-        # geometric floor (K greens + K clearances), not a demand claim.
+        # geometric floor (K holds + K clearances), not a demand claim.
         cycle_s = min_cycle_s
 
     green_total = cycle_s - lost_int

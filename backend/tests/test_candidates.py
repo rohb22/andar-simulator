@@ -226,20 +226,21 @@ def test_candidates_keep_each_phases_name_and_movements():
 
 
 def test_k_phase_cycle_floor_is_never_swept_below():
-    # Five single-approach phases need >= 5 * (7 + 3 + 1) = 55 s; Webster's free
-    # cycle is floored to 55 s (P.2), so the sweep can never go below it:
-    # C_w = 55 -> 35 and 45 clamp to the floor 55, leaving {55, 65, 75}.
+    # Five single-approach phases need >= 5 * (10 + 3 + 1) = 70 s with the
+    # default 10 s hold; Webster's free cycle is floored to 70 s (P.2), so the
+    # sweep can never go below it: C_w = 70 -> 50 and 60 clamp to the floor 70,
+    # leaving {70, 80, 90}.
     base = webster_phases([0.001] * 5, config)
-    assert base.cycle_s == 55
+    assert base.cycle_s == 70
 
     candidates = generate_candidates(base, config, config.MAX_CANDIDATES)
-    assert {plan.cycle_s for plan in candidates} == {55, 65, 75}
-    assert min(plan.cycle_s for plan in candidates) == 55
+    assert {plan.cycle_s for plan in candidates} == {70, 80, 90}
+    assert min(plan.cycle_s for plan in candidates) == 70
 
     # validate_plan names the floor: a 5-phase plan at 50 s is inside the
-    # MIN_CYCLE_S..MAX_CYCLE_S range but too short for five greens + clearances.
+    # MIN_CYCLE_S..MAX_CYCLE_S range but too short for five holds + clearances.
     too_short = replace(base, cycle_s=50)
     errors = validate_plan(too_short, config)
     assert len(errors) == 1
     assert "single-approach phases" in errors[0]
-    assert "at least 55 s" in errors[0]
+    assert "at least 70 s" in errors[0]

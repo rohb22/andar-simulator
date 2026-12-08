@@ -20,6 +20,7 @@ warm-up + evaluation window instead of a single count bin.
 """
 
 import csv
+import re
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -47,6 +48,37 @@ class FlowBuildError(Exception):
     def __init__(self, message: str):
         super().__init__(message)
         self.message = message
+
+
+# SUMO rejects XML ids containing anything but these characters, so user-named
+# arms ("Charoen Rat Road") must be slugged before they reach a flow id. Display
+# names stay untouched; only ids are sanitized.
+_SUMO_ID_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
+_SUMO_ID_REPEATED_UNDERSCORE = re.compile(r"_{2,}")
+
+
+def sanitize_sumo_id(raw: str) -> str:
+    """Turn an arbitrary label into a SUMO-safe XML id.
+
+    Characters outside ``[A-Za-z0-9_.-]`` become ``_``, runs of underscores
+    collapse to one, and leading/trailing underscores are trimmed. The result is
+    never empty (it falls back to ``"id"``). Uniqueness is not this function's
+    job — callers append a counter when two labels slugify to the same id.
+    """
+    slug = _SUMO_ID_UNSAFE.sub("_", raw)
+    slug = _SUMO_ID_REPEATED_UNDERSCORE.sub("_", slug).strip("_")
+    return slug or "id"
+
+
+def _unique_sumo_id(base: str, used: set[str]) -> str:
+    """Return `base`, or ``base_2``, ``base_3``, ... if earlier ids took it."""
+    unique = base
+    counter = 2
+    while unique in used:
+        unique = f"{base}_{counter}"
+        counter += 1
+    used.add(unique)
+    return unique
 
 
 def _hhmm_to_seconds(value: str) -> int:
@@ -144,6 +176,7 @@ def build_flows(
         rates[key] = rates.get(key, 0.0) + row["count"] * _SECONDS_PER_HOUR / bin_s
 
     root = ElementTree.Element("routes")
+    used_ids: set[str] = set()
     # Sorted only to make the output file stable between runs.
     for approach, turn, class_id in sorted(rates):
         in_edge = approaches.get(approach)
@@ -173,7 +206,9 @@ def build_flows(
             root,
             "flow",
             {
-                "id": f"f_{approach}_{turn}_{class_id}",
+                "id": _unique_sumo_id(
+                    sanitize_sumo_id(f"f_{approach}_{turn}_{class_id}"), used_ids
+                ),
                 "type": class_id,
                 "begin": str(begin_s),
                 "end": str(end_s),
