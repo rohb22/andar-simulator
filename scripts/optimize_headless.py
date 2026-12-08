@@ -206,6 +206,11 @@ def _report(result: dict) -> list[str]:
         f"{len(result['seeds'])} seed(s), {result['wall_time_s']} s, "
         f"{result['cache_hits']} cache hit(s)"
     )
+    # The verdict closes the report, exactly as it closes the plan text, so the
+    # decision is the last thing printed — not a table an operator must read.
+    recommendation = result.get("recommendation")
+    if recommendation is not None:
+        lines.append(f"Recommendation: {recommendation['text']}")
     return lines
 
 

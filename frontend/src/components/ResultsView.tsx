@@ -33,7 +33,7 @@ import type {
   SimulateResult,
 } from '../api/types'
 import { assumptionValueText } from '../lib/demandView'
-import { planWhyText, timingBadge } from '../lib/plansView'
+import { planWhyText, timingBadge, verdictBanner } from '../lib/plansView'
 import {
   barData,
   candidateRows,
@@ -329,6 +329,7 @@ function PeriodResult({ period }: { period: PlanOutput }) {
   const improved = period.after.score < period.before.score
   const badge = timingBadge(period.constraints)
   const why = planWhyText(period.text)
+  const verdict = verdictBanner(period.recommendation)
 
   return (
     <article className="card result-period" aria-label={period.period_label}>
@@ -341,6 +342,13 @@ function PeriodResult({ period }: { period: PlanOutput }) {
           {improved ? 'Improved' : 'Current setup is better'}
         </span>
       </div>
+
+      {verdict === null ? null : (
+        <div className={verdict.className} role="status">
+          <strong>{verdict.label}</strong>
+          <p>{verdict.text}</p>
+        </div>
+      )}
 
       <div className="result-summary-grid">
         <div>
@@ -398,11 +406,24 @@ function OptimizeResults({ result }: { result: OptimizeResult }) {
         <section className="result-section" aria-label="Skipped periods">
           <h4>Skipped periods — never simulated with invented demand</h4>
           <ul className="skipped-list">
-            {result.skipped_periods.map((skipped) => (
-              <li key={skipped.id}>
-                <code>{skipped.id}</code> — {skipped.message}
-              </li>
-            ))}
+            {result.skipped_periods.map((skipped) => {
+              // An over-capacity period carries the same verdict the optimizer
+              // wrote, so it reads as an explanation rather than a bare skip.
+              const verdict = verdictBanner(skipped.recommendation)
+              return (
+                <li key={skipped.id}>
+                  <code>{skipped.id}</code>
+                  {verdict === null ? (
+                    <span> — {skipped.message}</span>
+                  ) : (
+                    <div className={verdict.className} role="status">
+                      <strong>{verdict.label}</strong>
+                      <p>{verdict.text}</p>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         </section>
       ) : null}

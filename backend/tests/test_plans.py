@@ -20,6 +20,7 @@ checked line by line, so a phase that is dropped or reordered fails the test.
 from dataclasses import asdict
 
 from app.demand.expand import Assumption
+from app.optimize.verdict import verdict_not_feasible
 from app.optimize.webster import TimingPhase, TimingPlan
 from app.plans.generate import (
     assumptions_text,
@@ -43,6 +44,21 @@ OBJECTIVE_LINE = (
     "Objective: min w1*avg_delay + w2*avg_queue - w3*throughput, "
     "weights 1, 1, 0.05"
 )
+# The verdict closes every plan text (prints carry the decision).
+RECOMMENDATION_LINE = (
+    "Recommendation: Use this rotation. Expected average delay: "
+    "38 -> 24 seconds (simulated)."
+)
+KEEP_CURRENT_TEXT = (
+    "Not recommended here — the current control performs better at these "
+    "volumes. Keep the current arrangement."
+)
+NOT_FEASIBLE_TEXT = (
+    "This junction cannot be run one direction at a time at these volumes: "
+    "total Y = 1.68 (Surasak Road 0.42, Sathon Road 0.42, Silom Road 0.42, "
+    "Rama IV Road 0.42). Options: add a lane on Surasak Road, divert some "
+    "traffic, or keep the current control."
+)
 
 # docs/api.md `PlanOutput`, field for field.
 PLAN_OUTPUT_KEYS = {
@@ -52,6 +68,7 @@ PLAN_OUTPUT_KEYS = {
     "kind",
     "plan",
     "text",
+    "recommendation",
     "before",
     "after",
     "improvement",
@@ -166,6 +183,13 @@ def _enforcer_result(assumptions: list | None = None) -> dict:
         "seeds": [3, 7, 11],
         "before": _run("before", 38.0, 6.0, 800.0),
         "after": _run("enforcer", 24.0, 4.0, 900.0),
+        "recommendation": {
+            "kind": "apply_rotation",
+            "text": (
+                "Use this rotation. Expected average delay: "
+                "38 -> 24 seconds (simulated)."
+            ),
+        },
         "plan": _phase_plan(),
         "cycle_source": "webster",
         "validation": {
@@ -228,8 +252,10 @@ def test_enforcer_plan_text_holds_one_approach_per_phase() -> None:
 
     # The disclosure block is mandatory: simulated source, GEH verdict WITH its
     # level, and the objective the plan was chosen by (AGENTS.md §9, §10).
-    assert lines[-4] == ""
-    assert lines[-3:] == [SOURCE_LINE, VALIDATION_LINE, OBJECTIVE_LINE]
+    assert lines[-5] == ""
+    assert lines[-4:-1] == [SOURCE_LINE, VALIDATION_LINE, OBJECTIVE_LINE]
+    # The verdict is the final line, so a printout carries the decision.
+    assert lines[-1] == RECOMMENDATION_LINE
     assert "simulated estimate" in text
     # No assumption block for full-format demand.
     assert "Demand basis" not in text
@@ -246,7 +272,35 @@ def test_signalized_plan_text_frames_the_same_greens_as_signal_timing() -> None:
     assert "  Phase 3: Green to Southbound 10s (+3s yellow, 1s all-red)" in lines
     assert "  Cycle: 72 seconds + 4 seconds clearance per change" in lines
     assert "Expected: avg delay 38s -> 24s (simulated)" in lines
-    assert lines[-3:] == [SOURCE_LINE, VALIDATION_LINE, OBJECTIVE_LINE]
+    assert lines[-4:-1] == [SOURCE_LINE, VALIDATION_LINE, OBJECTIVE_LINE]
+    assert lines[-1] == RECOMMENDATION_LINE
+
+
+def test_keep_current_verdict_is_the_final_line_and_still_shows_the_rotation() -> None:
+    result = _enforcer_result()
+    result["after"]["score_mean"] = result["before"]["score_mean"] + 5.0
+    result["recommendation"] = {"kind": "keep_current", "text": KEEP_CURRENT_TEXT}
+
+    text = enforcer_plan_text(result)
+
+    # The rotation is still proposed with its greens; only the verdict says no.
+    assert "Phase 1: Hold Northbound 30 seconds" in text
+    assert text.splitlines()[-1] == f"Recommendation: {KEEP_CURRENT_TEXT}"
+
+
+def test_not_feasible_verdict_lists_the_capacity_facts_and_options() -> None:
+    recommendation = verdict_not_feasible(
+        ["Surasak Road", "Sathon Road", "Silom Road", "Rama IV Road"],
+        [0.42, 0.42, 0.42, 0.42],
+    )
+
+    assert recommendation == {"kind": "not_feasible", "text": NOT_FEASIBLE_TEXT}
+    assert recommendation["text"].index("Surasak Road") < recommendation[
+        "text"
+    ].index("Sathon Road")
+    assert "Options: add a lane on Surasak Road, divert some traffic, or keep " in (
+        recommendation["text"]
+    )
 
 
 def test_operator_cycle_is_marked_operator_set_in_both_texts() -> None:
@@ -282,11 +336,12 @@ def test_assumptions_are_repeated_in_the_plan_text_when_present() -> None:
     assert "Demand basis: observed totals + assumed splits" in plan_text
     assert "- turn_split: no turn breakdown in data — assumed split" in plan_text
     assert assumptions_text([asdict(assumption) for assumption in assumptions]) == block
-    # ... and the footer still closes the text.
-    assert plan_text.splitlines()[-3:] == [
+    # ... and the footer plus verdict still close the text.
+    assert plan_text.splitlines()[-4:] == [
         SOURCE_LINE,
         VALIDATION_LINE,
         OBJECTIVE_LINE,
+        RECOMMENDATION_LINE,
     ]
 
 
@@ -319,6 +374,11 @@ def test_plans_payload_keys_match_the_api_plan_output_schema() -> None:
         _enforcer_result(), name="National Ave x Tupi St"
     )
     assert plan["text"].startswith("Intersection: National Ave x Tupi St\n")
+    assert plan["recommendation"]["kind"] == "apply_rotation"
+    # The payload verdict is the same text that closes the plan.
+    assert plan["text"].splitlines()[-1] == (
+        f"Recommendation: {plan['recommendation']['text']}"
+    )
 
     # The plan is a plain dict, not the Task 2.6 dataclass (JSON payload).
     assert plan["plan"]["cycle_s"] == 72

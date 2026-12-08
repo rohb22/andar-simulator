@@ -4,6 +4,7 @@ import type {
   Assumption,
   Improvement,
   PlanOutput,
+  Recommendation,
   TimingPlan,
 } from '../api/types'
 import {
@@ -14,6 +15,7 @@ import {
   planCards,
   planWhyText,
   timingBadge,
+  verdictBanner,
 } from './plansView'
 
 // Expected strings and order are written out by hand from docs/api.md,
@@ -173,6 +175,48 @@ it('names the minimum hold, a fixed cycle and the maximum cycle', () => {
 
 it('shows no badge for a stored result with no constraints', () => {
   expect(timingBadge(undefined)).toBeNull()
+})
+
+// --- verdictBanner -----------------------------------------------------------
+
+it('maps apply_rotation to a green banner and keeps the backend sentence verbatim', () => {
+  const recommendation: Recommendation = {
+    kind: 'apply_rotation',
+    text: 'Use this rotation. Expected average delay: 38 -> 24 seconds (simulated).',
+  }
+  expect(verdictBanner(recommendation)).toEqual({
+    className: 'verdict-banner verdict-apply',
+    label: 'Recommended',
+    text: recommendation.text,
+  })
+})
+
+it('maps keep_current to an amber "Not recommended" banner', () => {
+  const recommendation: Recommendation = {
+    kind: 'keep_current',
+    text: 'Not recommended here — the current control performs better at these volumes. Keep the current arrangement.',
+  }
+  expect(verdictBanner(recommendation)).toEqual({
+    className: 'verdict-banner verdict-keep',
+    label: 'Not recommended',
+    text: recommendation.text,
+  })
+})
+
+it('maps not_feasible to a red explanation banner', () => {
+  const recommendation: Recommendation = {
+    kind: 'not_feasible',
+    text: 'This junction cannot be run one direction at a time at these volumes: total Y = 1.34 (Surasak Road 0.81, Sathon Road 0.53). Options: add a lane on Surasak Road, divert some traffic, or keep the current control.',
+  }
+  expect(verdictBanner(recommendation)).toEqual({
+    className: 'verdict-banner verdict-not-feasible',
+    label: 'Cannot run one direction at a time',
+    text: recommendation.text,
+  })
+})
+
+it('shows no banner for a stored result with no recommendation', () => {
+  expect(verdictBanner(undefined)).toBeNull()
 })
 
 // --- planWhyText -------------------------------------------------------------

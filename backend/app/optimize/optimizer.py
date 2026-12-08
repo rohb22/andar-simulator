@@ -92,6 +92,7 @@ from app.optimize.phases import (
     plan_from_phases,
 )
 from app.optimize.tls import enforcer_net, junction_type
+from app.optimize.verdict import verdict_for_scores, verdict_not_feasible
 from app.optimize.webster import (
     WebsterUnsatError,
     pcu_rates_by_approach,
@@ -163,11 +164,15 @@ def optimize_period(
     exactly as it was.
 
     Returns either ``{"status": "no_data" | "saturated", "message", …}`` or a
-    complete result with ``before``, ``after``, ``plan``, ``phases``,
-    ``candidates_top10``, ``weights``, ``seeds``, ``validation``,
+    complete result with ``before``, ``after``, ``recommendation``, ``plan``,
+    ``phases``, ``candidates_top10``, ``weights``, ``seeds``, ``validation``,
     ``demand_basis``, ``assumptions``, ``cycle_source``, ``cache_hits`` and
     ``wall_time_s``. ``phases`` is the phase plan the split was built from
-    (``[{name, movements}]``, in plan order).
+    (``[{name, movements}]``, in plan order). ``recommendation`` is
+    ``{kind, text}`` — ``apply_rotation`` / ``keep_current`` from the two
+    measured scores, or ``not_feasible`` (with the capacity facts) when no
+    single-approach plan can serve the demand; the refusal's ``message`` is the
+    same text.
     """
     if demand_format not in _SUPPORTED_FORMATS:
         raise ValueError(
@@ -269,12 +274,17 @@ def optimize_period(
         tokens,
     )
     if isinstance(webster, dict):  # saturated beyond what the phase plan can serve
+        # The refusal IS the recommendation: the same text a skipped period
+        # shows and a printed plan would carry. The job copies it into
+        # `skipped_periods`, so every reader hears which arms are over capacity.
+        recommendation = webster["recommendation"]
         return {
             "status": "saturated",
             "period_id": period_id,
             "period_label": label,
             "window": window,
-            "message": webster["message"],
+            "message": recommendation["text"],
+            "recommendation": recommendation,
             "demand_basis": _demand_basis(demand_format),
             "assumptions": list(assumptions),
             "phases": _phases_used(phase_plan),
@@ -364,6 +374,9 @@ def optimize_period(
         "seeds": seeds,
         "before": before_result,
         "after": after,
+        # The verdict first: an operator needs to know whether to apply the
+        # rotation before reading any table. The same text closes the plan.
+        "recommendation": verdict_for_scores(before_result, after),
         "plan": best_plan,
         "phases": _phases_used(phase_plan),
         "cycle_source": best_plan.cycle_source,
@@ -710,7 +723,9 @@ def _webster_plan(
     replaced — if it cannot serve the demand the period is refused.
 
     Returns ``(TimingPlan, saturated: bool, notes: list[str])`` or
-    ``{"message": str}``. The returned plan carries the phase plan's movements.
+    ``{"message": str, "recommendation": dict}``. The returned plan carries the
+    phase plan's movements; the refusal's recommendation names the total Y and
+    each arm's flow ratio (``verdict_not_feasible``).
     """
     pcu_by_approach = pcu_rates_by_approach(assigned, covered_seconds)
     # Kept entering arms only: a row for an excluded edge (impossible behind an
@@ -744,12 +759,11 @@ def _webster_plan(
         )
     except WebsterUnsatError as error:
         if fixed_cycle_s is not None:
+            recommendation = _not_feasible(names, phase_y)
             return {
-                "message": (
-                    f"operator cycle {fixed_cycle_s} s cannot serve this period's "
-                    f"demand: {error}. Choose a longer cycle or check the counts "
-                    "(the operator's cycle is never silently replaced)"
-                )
+                "message": recommendation["text"],
+                "recommendation": recommendation,
+                "detail": str(error),
             }
         notes.append(
             f"Webster could not size a free cycle ({error}); clamped to "
@@ -765,14 +779,19 @@ def _webster_plan(
             min_hold_s=min_hold_s,
         )
     except WebsterUnsatError as error:
+        recommendation = _not_feasible(names, phase_y)
         return {
-            "message": (
-                f"demand exceeds capacity even at the {cfg.MAX_CYCLE_S} s maximum "
-                f"cycle: {error}. Reduce demand or add capacity before planning"
-            )
+            "message": recommendation["text"],
+            "recommendation": recommendation,
+            "detail": str(error),
         }
     # A clamped Webster cycle is still Webster's, not an operator's choice.
     return _with_movements(replace(plan, cycle_source="webster"), phase_plan), True, notes
+
+
+def _not_feasible(names: list[str], phase_y: list[float]) -> dict:
+    """The ``not_feasible`` verdict for the phase plan's own flow ratios."""
+    return verdict_not_feasible(names, phase_y)
 
 
 def _validation(

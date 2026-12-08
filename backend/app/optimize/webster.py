@@ -324,6 +324,17 @@ def phase_y_for_plan(
     return ratios
 
 
+def _ratio_facts(phase_y: list[float], names: list[str]) -> str:
+    """Per-approach flow ratios, busiest first, two decimals (error detail).
+
+    A saturated message that names only the total Y leaves an operator guessing
+    which arm is over capacity; listing each phase's own ratio answers that with
+    the numbers the plan was built from.
+    """
+    pairs = sorted(zip(names, phase_y), key=lambda pair: -float(pair[1]))
+    return ", ".join(f"{name} {float(ratio):.2f}" for name, ratio in pairs)
+
+
 def _split_greens(
     phase_y: list[float], green_total: int, min_green: int
 ) -> list[int]:
@@ -434,16 +445,18 @@ def webster_phases(
     if fixed_cycle_s is None:
         if flow_ratio >= FREE_CYCLE_MAX_Y:
             raise WebsterUnsatError(
-                f"total flow ratio Y = {flow_ratio:.3f} is at or above "
+                f"total flow ratio Y = {flow_ratio:.2f} is at or above "
                 f"{FREE_CYCLE_MAX_Y}: the intersection is saturated, so a "
-                "free-cycle Webster plan cannot serve this demand (clamp the "
-                "cycle to MAX_CYCLE_S and report it as saturated)"
+                "free-cycle Webster plan cannot serve this demand — "
+                f"per-approach flow ratios: {_ratio_facts(y_values, names)} "
+                "(clamp the cycle to MAX_CYCLE_S and report it as saturated)"
             )
     elif flow_ratio >= FIXED_CYCLE_MAX_Y:
         raise WebsterUnsatError(
-            f"total flow ratio Y = {flow_ratio:.3f} is at or above "
+            f"total flow ratio Y = {flow_ratio:.2f} is at or above "
             f"{FIXED_CYCLE_MAX_Y}: demand exceeds capacity, so no green split "
-            f"of a {fixed_cycle_s} s cycle can clear it"
+            f"of a {fixed_cycle_s} s cycle can clear it — per-approach flow "
+            f"ratios: {_ratio_facts(y_values, names)}"
         )
 
     # Lost time per cycle: one interchange (yellow + all-red) per phase.

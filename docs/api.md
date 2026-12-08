@@ -140,12 +140,30 @@ class TimingConstraints(BaseModel):
     min_hold_s: int; max_cycle_s: int; fixed_cycle_s: int | None
     binding: list[Literal["min_hold", "max_cycle", "fixed_cycle"]]
 
+class Recommendation(BaseModel):
+    # One verdict per period, stated before any table. The text is product
+    # copy: it is returned verbatim by the UI and closes the plan text.
+    kind: Literal["apply_rotation", "keep_current", "not_feasible"]
+    text: str
+    # apply_rotation: "Use this rotation. Expected average delay: 38 -> 24
+    #   seconds (simulated)."
+    # keep_current: "Not recommended here — the current control performs better
+    #   at these volumes. Keep the current arrangement."
+    #   (the proposed rotation is still reported underneath with its numbers)
+    # not_feasible: "This junction cannot be run one direction at a time at
+    #   these volumes: total Y = 1.34 (Surasak Road 0.81, Sathon Road 0.53).
+    #   Options: add a lane on Surasak Road, divert some traffic, or keep the
+    #   current control." (carried on a skipped period; no plan exists)
+
 class PlanOutput(BaseModel):
     period_id: str; period_label: str; window: str
     kind: Literal["signalized", "enforcer"]
     plan: TimingPlan
     constraints: TimingConstraints | None    # additive; absent on older stored results
     text: str                                # human-executable plan text
+    # additive: the verdict; a result stored before verdicts existed carries
+    # none, and the plan text then has no closing Recommendation: line.
+    recommendation: Recommendation | None
     before: Metrics; after: Metrics
     improvement: dict[str, float]            # delay_delta_s, queue_delta_veh, throughput_delta_vph
     validation: GehReport
@@ -427,11 +445,18 @@ cycle — lower the hold or raise the cycle"). Never silently clamped.
  "objective": "min w1*avg_delay + w2*avg_queue - w3*throughput",
  "weights": {"w1": 1.0, "w2": 1.0, "w3": 0.05}}
 ```
-Periods with `no_data` are skipped and listed in `result.skipped_periods` with a
-message — never silently optimized.
+Periods with `no_data` or demand no single-approach plan can serve are skipped
+and listed in `result.skipped_periods` with a message — never silently
+optimized. An over-capacity entry also carries its
+`recommendation: Recommendation` (`kind = "not_feasible"`), and its `message`
+is that same text (total Y plus each arm's flow ratio, busiest first).
 
 Each raw per-period result (additive, persisted with the job and served by
 `GET /projects/{id}/results/{result_id}`) also carries
+`"recommendation": Recommendation` (`apply_rotation` / `keep_current` from the
+two measured scores) and its plan text gains a final
+`Recommendation: <text>` line, so a printout carries the verdict.
+It also carries
 `"phases": [{"name", "movements"}]` — the phase plan the split was built from,
 in the same order as `plan.phases`: the stored `net/phases.json` when present,
 otherwise the per-approach default from `GET /phases`.

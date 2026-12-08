@@ -698,14 +698,17 @@ def _build_optimize_fn(
                 if result.get("status") != "complete":
                     # no_data (cannot happen: the summary was complete) or a
                     # saturated/over-capacity refusal — visible, never dropped.
-                    skipped.append(
-                        {
-                            "id": period_id,
-                            "message": result.get(
-                                "message", f"period {period_id} produced no plan"
-                            ),
-                        }
-                    )
+                    entry = {
+                        "id": period_id,
+                        "message": result.get(
+                            "message", f"period {period_id} produced no plan"
+                        ),
+                    }
+                    # An over-capacity refusal carries its verdict, so the UI
+                    # can show the same explanation card the optimizer wrote.
+                    if result.get("recommendation") is not None:
+                        entry["recommendation"] = result["recommendation"]
+                    skipped.append(entry)
 
         # PlanOutput list for the complete periods (Task 2.14 does the text).
         plans = plans_payload(raw_results, project_name)["plans"]

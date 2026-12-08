@@ -1,6 +1,6 @@
 import type { PlanOutput } from '../api/types'
 import { ROTATION_HOLD_TEXT, rotationStepText } from '../lib/phaseView'
-import { planWhyText, timingBadge } from '../lib/plansView'
+import { planWhyText, timingBadge, verdictBanner } from '../lib/plansView'
 
 function wholeSeconds(value: number): string {
   return String(Math.round(value))
@@ -19,6 +19,9 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
   const endTime = plan.window.split('-')[1] ?? plan.window
   const badge = timingBadge(plan.constraints)
   const why = planWhyText(plan.text)
+  const verdict = verdictBanner(plan.recommendation)
+  const keepCurrent = plan.recommendation?.kind === 'keep_current'
+  const notFeasible = plan.recommendation?.kind === 'not_feasible'
 
   return (
     <article className="operational-plan-card" aria-label={plan.period_label}>
@@ -35,48 +38,73 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
         </div>
       </header>
 
+      {verdict === null ? null : (
+        <div className={verdict.className} role="status">
+          <strong>{verdict.label}</strong>
+          <p>{verdict.text}</p>
+        </div>
+      )}
+
+      {notFeasible ? (
+        <p className="verdict-explanation">
+          No rotation can be produced for this period. Keep the current control
+          or change the junction as described above.
+        </p>
+      ) : null}
+
       {why === null ? null : <p className="plan-why">{why}</p>}
 
-      <div className="field-callout">
-        <strong>Follow this rotation</strong>
-        <span>Use a timer. Complete each row from top to bottom.</span>
-      </div>
-
-      <div className="enforcer-sequence">
-        {plan.plan.phases.map((phase, index) => (
-          <div className="rotation-stage" key={`${phase.name}:${index}`}>
-            <div className="enforcer-step">
-              <span className="step-number">{index + 1}</span>
-              <div className="step-action">
-                <span className="action-label move-label">MOVE</span>
-                <strong>{rotationStepText(phase)}</strong>
-                <small>{ROTATION_HOLD_TEXT}</small>
-              </div>
-              <strong className="step-timer">{wholeSeconds(phase.green_s)} sec</strong>
+      {notFeasible ? null : (
+        <>
+          {keepCurrent ? (
+            <div className="rotation-warning" role="note">
+              <strong>Not recommended</strong>
+              <span>Show this rotation only if the current control cannot stay.</span>
             </div>
-            <div className="clearance-row">
-              <span className="clearance-dot" aria-hidden="true" />
-              <span><strong>CLEAR</strong> · Stop everyone and clear the intersection</span>
-              <strong>{wholeSeconds(clearance)} sec</strong>
+          ) : null}
+
+          <div className="field-callout">
+            <strong>Follow this rotation</strong>
+            <span>Use a timer. Complete each row from top to bottom.</span>
+          </div>
+
+          <div className="enforcer-sequence">
+            {plan.plan.phases.map((phase, index) => (
+              <div className="rotation-stage" key={`${phase.name}:${index}`}>
+                <div className="enforcer-step">
+                  <span className="step-number">{index + 1}</span>
+                  <div className="step-action">
+                    <span className="action-label move-label">MOVE</span>
+                    <strong>{rotationStepText(phase)}</strong>
+                    <small>{ROTATION_HOLD_TEXT}</small>
+                  </div>
+                  <strong className="step-timer">{wholeSeconds(phase.green_s)} sec</strong>
+                </div>
+                <div className="clearance-row">
+                  <span className="clearance-dot" aria-hidden="true" />
+                  <span><strong>CLEAR</strong> · Stop everyone and clear the intersection</span>
+                  <strong>{wholeSeconds(clearance)} sec</strong>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="rotation-repeat">
+            <span className="repeat-icon" aria-hidden="true">↻</span>
+            <div>
+              <strong>Repeat from step 1</strong>
+              <span>Continue this rotation until {endTime}.</span>
             </div>
           </div>
-        ))}
-      </div>
 
-      <div className="rotation-repeat">
-        <span className="repeat-icon" aria-hidden="true">↻</span>
-        <div>
-          <strong>Repeat from step 1</strong>
-          <span>Continue this rotation until {endTime}.</span>
-        </div>
-      </div>
-
-      <p className={readyForTrial ? 'plan-check passed' : 'plan-check review'}>
-        <strong>{readyForTrial ? 'Simulation check passed.' : 'Review before field use.'}</strong>{' '}
-        {readyForTrial
-          ? `Average delay changed from ${wholeSeconds(plan.before.avg_delay_s)} to ${wholeSeconds(plan.after.avg_delay_s)} seconds.`
-          : `This rotation increased simulated delay from ${wholeSeconds(plan.before.avg_delay_s)} to ${wholeSeconds(plan.after.avg_delay_s)} seconds.`}
-      </p>
+          <p className={readyForTrial ? 'plan-check passed' : 'plan-check review'}>
+            <strong>{readyForTrial ? 'Simulation check passed.' : 'Review before field use.'}</strong>{' '}
+            {readyForTrial
+              ? `Average delay changed from ${wholeSeconds(plan.before.avg_delay_s)} to ${wholeSeconds(plan.after.avg_delay_s)} seconds.`
+              : `This rotation increased simulated delay from ${wholeSeconds(plan.before.avg_delay_s)} to ${wholeSeconds(plan.after.avg_delay_s)} seconds.`}
+          </p>
+        </>
+      )}
 
       <details className="plan-technical">
         <summary>Data used for this rotation</summary>

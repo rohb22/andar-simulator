@@ -492,6 +492,20 @@ export interface Improvement {
   throughput_delta_vph: number
 }
 
+export type RecommendationKind =
+  | 'apply_rotation'
+  | 'keep_current'
+  | 'not_feasible'
+
+/**
+ * The one-line verdict for a period (docs/api.md `Recommendation`). `text` is
+ * product copy from the backend: render it verbatim and never reword it.
+ */
+export interface Recommendation {
+  kind: RecommendationKind
+  text: string
+}
+
 export interface PlanOutput {
   period_id: string
   period_label: string
@@ -505,6 +519,8 @@ export interface PlanOutput {
   constraints?: TimingConstraints
   /** Human-executable plan text; rendered verbatim, never reworded. */
   text: string
+  /** Additive: the verdict banner. Absent on results stored before verdicts. */
+  recommendation?: Recommendation
   before: Metrics
   after: Metrics
   improvement: Improvement
@@ -583,6 +599,8 @@ export interface OptimizeRequest {
 export interface SkippedPeriod {
   id: string
   message: string
+  /** Additive: `not_feasible` verdict for an over-capacity period. */
+  recommendation?: Recommendation
 }
 
 /** `result` of a done optimize job. */

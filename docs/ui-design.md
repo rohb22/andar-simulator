@@ -57,6 +57,19 @@ phase. The rotation must become:
 `runView.ts` has the other `.street` usage (line ~326) — update it the same
 way. Do not reintroduce a two-street abstraction in the UI.
 
+## Verdict-first recommendations
+
+Every period result and plan card opens with a verdict banner **above** the
+tables: green `.verdict-apply` ("Recommended"), amber `.verdict-keep` ("Not
+recommended") or red `.verdict-not-feasible` ("Cannot run one direction at a
+time"). The sentence inside is the backend's `recommendation.text`, rendered
+verbatim — never reworded in the browser.
+
+A `keep_current` rotation is still shown, under an amber `.rotation-warning`
+band, because the numbers stay useful; a `not_feasible` period shows the
+explanation and no rotation at all (there is none). A stored result that
+predates `recommendation` shows no banner rather than a guessed one.
+
 ## Operator timing clamps (advanced timing option)
 
 Under **Step 3 → Advanced timing option**, three ordinary labeled fields, in

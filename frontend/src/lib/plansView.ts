@@ -15,6 +15,7 @@ import type {
   Improvement,
   PlanKind,
   PlanOutput,
+  Recommendation,
   TimingConstraints,
   TimingPlan,
 } from '../api/types'
@@ -73,6 +74,54 @@ const KIND_LABELS: Record<PlanKind, string> = {
  */
 export function badgeLabel(kind: PlanKind): string {
   return KIND_LABELS[kind]
+}
+
+// --- Verdict banner ----------------------------------------------------------
+
+export interface VerdictBanner {
+  /** Green (apply), amber (keep current) or red (not feasible) banner classes. */
+  className: string
+  /** The short product label above the backend's verdict sentence. */
+  label: string
+  /** The backend's `recommendation.text`, rendered verbatim. */
+  text: string
+}
+
+/**
+ * The verdict banner at the top of a period result or plan card.
+ *
+ * The three backend verdicts map to one banner each: green "Recommended",
+ * amber "Not recommended" and red "Cannot run one direction at a time". The
+ * sentence itself is the backend's own text and is never reworded here. A
+ * result stored before verdicts existed has no recommendation and shows no
+ * banner rather than an invented one.
+ */
+export function verdictBanner(
+  recommendation: Recommendation | undefined,
+): VerdictBanner | null {
+  if (recommendation === undefined) return null
+  if (recommendation.kind === 'apply_rotation') {
+    return {
+      className: 'verdict-banner verdict-apply',
+      label: 'Recommended',
+      text: recommendation.text,
+    }
+  }
+  if (recommendation.kind === 'keep_current') {
+    return {
+      className: 'verdict-banner verdict-keep',
+      label: 'Not recommended',
+      text: recommendation.text,
+    }
+  }
+  if (recommendation.kind === 'not_feasible') {
+    return {
+      className: 'verdict-banner verdict-not-feasible',
+      label: 'Cannot run one direction at a time',
+      text: recommendation.text,
+    }
+  }
+  return null
 }
 
 // --- Cycle-source chip -------------------------------------------------------

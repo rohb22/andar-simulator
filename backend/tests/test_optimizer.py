@@ -30,6 +30,7 @@ counts are halved before comparison; the fake simulated counts are exactly that
 half, so every pair has GEH 0 and the report is ``matches``.
 """
 
+import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -41,7 +42,13 @@ from app import config
 from app.demand.csv_parse import CountsRow
 from app.demand.expand import Assumption
 from app.optimize.optimizer import optimize_period
-from app.optimize.phases import Phase, phases_path, save_phases
+from app.optimize.phases import (
+    Phase,
+    default_phases,
+    phases_path,
+    save_phases,
+)
+from app.optimize.verdict import KEEP_CURRENT_TEXT
 from app.optimize.tls import junction_type, set_junction_type
 from app.plans.generate import plans_payload
 from app.sim.build_net import PLAIN_SUFFIXES, build_from_osm
@@ -275,8 +282,18 @@ def test_optimize_period_picks_the_lowest_score_candidate(
         "fixed_cycle_s": None,
         "binding": [],
     }
-    plan_text = plans_payload([result], "Fixture crossing")["plans"][0]["text"]
-    assert "  Why: Short cycles keep delay low at this traffic volume." in plan_text
+    plan = plans_payload([result], "Fixture crossing")["plans"][0]
+    assert "  Why: Short cycles keep delay low at this traffic volume." in plan["text"]
+    # The verdict is carried with the numbers and closes the printed plan.
+    assert result["recommendation"]["kind"] == "apply_rotation"
+    assert result["recommendation"]["text"] == (
+        "Use this rotation. Expected average delay: 90 -> 10 seconds "
+        "(simulated)."
+    )
+    assert plan["recommendation"] == result["recommendation"]
+    assert plan["text"].splitlines()[-1] == (
+        f"Recommendation: {result['recommendation']['text']}"
+    )
 
     # The objective, the basis and the seeds are stored with the numbers.
     assert result["weights"] == config.SCORE_WEIGHTS
@@ -295,6 +312,71 @@ def test_optimize_period_picks_the_lowest_score_candidate(
     # No SUMO ran, so no cache was consulted.
     assert result["cache_hits"] == 0
     assert result["wall_time_s"] >= 0.0
+
+
+def test_keep_current_verdict_when_no_candidate_beats_the_before(
+    built: tuple[Path, Path],
+) -> None:
+    """A rotation that does not beat the current control says so plainly.
+
+    The fake runner is pushed so far from every candidate cycle that every
+    candidate scores worse than the unsignalized before run. The plan and its
+    numbers are still returned; only the verdict says not to use it.
+    """
+    rows = _movements(_AM_WINDOW)
+    runner = FakeRunner(_sim_pairs(rows), best_cycle=-500)
+
+    result = _optimize(built, AM_PERIOD, rows, runner)
+
+    assert result["status"] == "complete"
+    assert result["after"]["score_mean"] >= result["before"]["score_mean"]
+    assert result["plan"].cycle_s > 0
+    assert result["recommendation"] == {
+        "kind": "keep_current",
+        "text": KEEP_CURRENT_TEXT,
+    }
+    plan = plans_payload([result], "Fixture crossing")["plans"][0]
+    assert plan["recommendation"] == result["recommendation"]
+    assert plan["text"].splitlines()[-1] == f"Recommendation: {KEEP_CURRENT_TEXT}"
+
+
+def test_not_feasible_verdict_names_each_arms_flow_ratio(tmp_path: Path) -> None:
+    """Sathon-style refusal: no single-approach plan at these volumes.
+
+    This is the real fixture network with heavy fake rows (760 vehicles/hour
+    on every arm, so total Y is well above 1.0 at the 240 s maximum cycle) and
+    the optimizer never simulates a candidate. The verdict must carry the
+    per-arm ratios a person can act on, not just a bare 'saturated'.
+    """
+    plain_prefix = tmp_path / "plain" / "base"
+    net_path = build_from_osm(FIXTURE_OSM, tmp_path / "net", plain_prefix)
+    net = load_net(net_path)
+    names = ["Surasak Road", "Sathon Road", "Silom Road", "Rama IV Road"]
+    default = default_phases(net, JUNCTION_ID)
+    save_phases(
+        phases_path(tmp_path),
+        [
+            Phase(id=phase.id, name=name, movements=phase.movements)
+            for phase, name in zip(default.phases, names)
+        ],
+    )
+
+    rows = _movements(_AM_WINDOW, scale=4)
+    result = _optimize((net_path, plain_prefix), AM_PERIOD, rows, FakeRunner({}))
+
+    assert result["status"] == "saturated"
+    recommendation = result["recommendation"]
+    assert recommendation["kind"] == "not_feasible"
+    assert result["message"] == recommendation["text"]
+    # Total Y plus every arm's own ratio with 2 decimals, busiest first.
+    text = recommendation["text"]
+    assert re.search(r"total Y = \d+\.\d{2}", text) is not None
+    for name in names:
+        assert re.search(rf"{re.escape(name)} \d\.\d{{2}}(,|\))", text) is not None
+    assert text.index("Surasak Road") < text.index("Sathon Road")
+    assert "Options: add a lane on Surasak Road, divert some traffic, or keep " in text
+    # No plan is invented for demand the phase plan cannot serve.
+    assert "plan" not in result
 
 
 def test_stored_phase_plan_is_the_plan_that_is_split_and_greened(

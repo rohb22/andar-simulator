@@ -35,6 +35,10 @@ Both end with three footer lines, in this order, never omitted:
 * ``Objective:`` — the function and weights the plan was chosen by
   (AGENTS.md §9: "Store the chosen objective with every result").
 
+The very last line is the verdict: ``Recommendation: <text>`` (apply the
+rotation, keep the current control, or the not-feasible explanation), so a
+printed sheet carries the decision and not only the timings.
+
 Honesty carried into the text (AGENTS.md §7): when the demand was uploaded
 without a turn/class/approach breakdown, the plan repeats every assumption that
 filled the gap (``assumptions_text``), and marks an operator-set cycle as
@@ -47,6 +51,8 @@ no numbers invented. The only values written are the ones the result carries.
 
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
+
+from app.optimize.verdict import verdict_for_scores
 
 # The AGENTS.md §9 objective, verbatim. Stored with every plan (docs/api.md
 # `PlanOutput.objective`) so a plan can never be read without its criterion.
@@ -91,7 +97,7 @@ def enforcer_plan_text(period_result: dict, name: str = "Intersection") -> str:
         *_why_lines(period_result),
         _expected_line(period_result),
     ]
-    return "\n".join(_with_assumptions_and_footer(period_result, lines))
+    return "\n".join(_with_recommendation(period_result, lines))
 
 
 def signalized_plan_text(period_result: dict, name: str = "Intersection") -> str:
@@ -115,7 +121,7 @@ def signalized_plan_text(period_result: dict, name: str = "Intersection") -> str
         *_why_lines(period_result),
         _expected_line(period_result),
     ]
-    return "\n".join(_with_assumptions_and_footer(period_result, lines))
+    return "\n".join(_with_recommendation(period_result, lines))
 
 
 def assumptions_text(assumptions: list) -> str:
@@ -172,6 +178,9 @@ def plans_payload(optimize_results: list, project_name: str) -> dict:
             "kind": kind,
             "plan": _plan_dict(result["plan"]),
             "text": text,
+            # The verdict first, structured for the UI banner; the same text is
+            # the plan's final line (prints carry it too).
+            "recommendation": recommendation_for(result),
             "before": before,
             "after": after,
             # After minus before: lower delay/queue and higher throughput
@@ -210,17 +219,28 @@ def plans_payload(optimize_results: list, project_name: str) -> dict:
 # --------------------------------------------------------------------------
 
 
-def _with_assumptions_and_footer(period_result: dict, lines: list[str]) -> list[str]:
-    """Append the optional assumption block and the mandatory footer lines.
+def _with_recommendation(period_result: dict, lines: list[str]) -> list[str]:
+    """Append the disclosure block and close with the one-line verdict.
 
-    One blank line separates the plan body from the disclosure block, so a
-    printed sheet visibly stops being instructions and starts being caveats.
+    The verdict is the final line so a printout — often just the bottom half of
+    a page — still carries the decision, even when the rotation is not
+    recommended. A result stored before verdicts existed gets the same sentence,
+    computed from its own before/after scores.
     """
     block = assumptions_text(period_result.get("assumptions") or [])
     if block:
         lines += ["", *block.splitlines()]
     lines += ["", *_footer_lines(period_result)]
+    lines.append(f"Recommendation: {recommendation_for(period_result)['text']}")
     return lines
+
+
+def recommendation_for(period_result: dict) -> dict:
+    """The result's verdict, or the same sentence from its measured scores."""
+    return dict(
+        period_result.get("recommendation")
+        or verdict_for_scores(period_result["before"], period_result["after"])
+    )
 
 
 def _footer_lines(period_result: dict) -> list[str]:
