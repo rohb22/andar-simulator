@@ -511,7 +511,9 @@ def test_imported_baseline_runs_the_net_as_is(built: tuple[Path, Path]) -> None:
     assert result["status"] == "complete"
     assert result["baseline"]["mode"] == "imported"
     # The fixture is priority, so the imported baseline has no program at all.
-    assert result["baseline"]["description"] == "priority junction as imported"
+    assert result["baseline"]["description"] == (
+        "junction as imported with the map (no signal or officer)"
+    )
     assert result["baseline"]["cycle_s"] is None
     # The before run loaded no program (cycle None in the fake runner's view).
     assert runner.calls[0]["cycle"] is None

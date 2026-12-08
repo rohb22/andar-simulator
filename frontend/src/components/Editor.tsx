@@ -1,19 +1,19 @@
 /**
- * The network editor (Task 4.4) — exactly the five edit types of AGENTS.md §8
- * and no sixth:
+ * The network editor (Task 4.4) — the corrections a person can actually check
+ * against the street, and no sixth kind:
  *
  *   1. lane count per edge           (`set_lane_count`, 1..8)
  *   2. speed limit per edge          (`set_speed`, 5..100 km/h)
  *   3. one-way toggle per edge       (`toggle_one_way`)
- *   4. turn ban                      (`set_turn_permission`, `allowed: false`)
- *   5. junction type                 (`set_junction_type`, 3 allowed values)
+ *   4. junction type                 (`set_junction_type`, 3 allowed values)
+ *
+ * Turn bans are deliberately not offered. The rotation holds one direction at
+ * a time and allows every turn from it, so banning a turn would contradict the
+ * plan an enforcer is following.
  *
  * The page keeps ONE ordered ops list. Controls only STAGE ops into it; the
  * list is shown in full, each op is removable, and `Apply` sends the whole
  * list (`POST /network/edits` is a full list, never a delta — docs/api.md).
- * The backend then rebuilds from the untouched OSM base, so removing an op
- * and applying again is the only way to un-ban a turn (an `allowed: true` op
- * is a documented no-op — the rule from Phase 3).
  *
  * Response handling follows the contract literally: a `200` shows the new
  * `network_version` and every `notes` line and asks NetworkPage to re-fetch;
@@ -36,10 +36,10 @@ import type {
   Junction,
   JunctionType,
   NetworkGeometry,
-  Turn,
 } from '../api/types'
 import {
   JUNCTION_TYPES,
+  junctionTypeLabel,
   LANE_COUNT_MAX,
   LANE_COUNT_MIN,
   SPEED_KMH_MAX,
@@ -190,7 +190,7 @@ interface JunctionPanelProps {
 function JunctionPanel({ junction, onStage }: JunctionPanelProps) {
   const currentIsEditable = isJunctionType(junction.type)
   const [jtype, setJtype] = useState<JunctionType>(
-    isJunctionType(junction.type) ? junction.type : 'priority',
+    isJunctionType(junction.type) ? junction.type : 'unregulated',
   )
 
   function stageJunctionType(event: FormEvent<HTMLFormElement>) {
@@ -204,7 +204,7 @@ function JunctionPanel({ junction, onStage }: JunctionPanelProps) {
         Junction <code>{junction.id}</code>
       </h3>
       <p className="muted">
-        Current type: <code>{junction.type}</code>
+        Current type: {junctionTypeLabel(junction.type)}
         {currentIsEditable ? '' : ' (not one of the three editable types)'}
       </p>
 
@@ -217,125 +217,12 @@ function JunctionPanel({ junction, onStage }: JunctionPanelProps) {
         >
           {JUNCTION_TYPES.map((type) => (
             <option key={type} value={type}>
-              {type}
+              {junctionTypeLabel(type)}
             </option>
           ))}
         </select>
         <button type="submit">Add junction change</button>
       </form>
-    </div>
-  )
-}
-
-// --- Turn ban panel ----------------------------------------------------------
-
-/** The labeled approaches of the target junction, in the API's turn order. */
-function approachChoices(
-  turns: ReadonlyArray<Turn>,
-): Array<{ id: string; label: string }> {
-  const seen = new Map<string, string>()
-  for (const turn of turns) {
-    if (!seen.has(turn.from_edge)) seen.set(turn.from_edge, turn.from_label)
-  }
-  return Array.from(seen, ([id, label]) => ({ id, label }))
-}
-
-interface TurnBanPanelProps {
-  network: NetworkGeometry
-  /** Pre-selects the clicked arm when it is one of the approaches. */
-  selectedEdgeId: string | null
-  onStage: (op: EditOp) => void
-}
-
-function TurnBanPanel({
-  network,
-  selectedEdgeId,
-  onStage,
-}: TurnBanPanelProps) {
-  const approaches = useMemo(
-    () => approachChoices(network.turns),
-    [network.turns],
-  )
-  const initialFrom =
-    selectedEdgeId !== null &&
-    approaches.some((approach) => approach.id === selectedEdgeId)
-      ? selectedEdgeId
-      : (approaches[0]?.id ?? '')
-  const [fromEdge, setFromEdge] = useState(initialFrom)
-  const [toEdge, setToEdge] = useState(
-    () =>
-      network.turns.find((turn) => turn.from_edge === initialFrom)?.to_edge ??
-      '',
-  )
-
-  const exits = network.turns.filter((turn) => turn.from_edge === fromEdge)
-
-  function changeApproach(next: string) {
-    setFromEdge(next)
-    setToEdge(
-      network.turns.find((turn) => turn.from_edge === next)?.to_edge ?? '',
-    )
-  }
-
-  function stageBan(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (fromEdge === '' || toEdge === '') return
-    onStage({
-      op: 'set_turn_permission',
-      from_edge: fromEdge,
-      to_edge: toEdge,
-      allowed: false,
-    })
-  }
-
-  return (
-    <div className="editor-panel">
-      <h3>Turn ban</h3>
-      {network.turns.length === 0 ? (
-        <p className="muted">
-          The network reports no turn movements at the target junction.
-        </p>
-      ) : (
-        <form className="editor-field" onSubmit={stageBan}>
-          <label htmlFor="ban-from">Approach edge</label>
-          <select
-            id="ban-from"
-            value={fromEdge}
-            onChange={(event) => changeApproach(event.target.value)}
-          >
-            {approaches.map((approach) => (
-              <option key={approach.id} value={approach.id}>
-                {approach.label} — {approach.id}
-              </option>
-            ))}
-          </select>
-
-          <label htmlFor="ban-to">Exit edge</label>
-          <select
-            id="ban-to"
-            value={toEdge}
-            onChange={(event) => setToEdge(event.target.value)}
-          >
-            {exits.map((turn, index) => (
-              <option
-                key={`${turn.to_edge}:${turn.turn}:${index}`}
-                value={turn.to_edge}
-              >
-                {turn.to_label} — {turn.to_edge} (turn {turn.turn})
-              </option>
-            ))}
-          </select>
-
-          <button type="submit" disabled={toEdge === ''}>
-            Ban this turn
-          </button>
-        </form>
-      )}
-      <p className="muted">
-        To un-ban a turn, remove its op from the list below and Apply. The
-        backend&rsquo;s <code>allowed: true</code> op is a documented no-op, so
-        the editor never sends one.
-      </p>
     </div>
   )
 }
@@ -596,12 +483,6 @@ export default function Editor({
             onStage={stage}
           />
         ) : null}
-        <TurnBanPanel
-          key={`turns:${selectedEdgeId ?? ''}:${network.network_version}`}
-          network={network}
-          selectedEdgeId={selectedEdgeId}
-          onStage={stage}
-        />
       </div>
 
       <OpsPanel

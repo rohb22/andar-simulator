@@ -1,6 +1,8 @@
 /**
  * The Network tab (Tasks 4.3 + 4.4): `GET /projects/{id}/network` rendered on
- * a map, with the five-op editor docked below it.
+ * a map, with the road editor and street curation docked below it. The map
+ * honors the saved street definitions: only kept arms are drawn, with their
+ * names, and one toggle reveals the original imported drawing.
  *
  * Shows `network_version` (proof a re-fetch after an edit is the edited
  * network), a legend for the lane-count colours / target junction / approach
@@ -13,16 +15,16 @@
  * network re-fetch (`attempt`), which bumps the displayed version and redraws.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError, getNetwork } from '../api/client'
-import type { NetworkGeometry } from '../api/types'
+import type { IntersectionDoc, NetworkGeometry } from '../api/types'
 import Editor from '../components/Editor'
 import ErrorNote from '../components/ErrorNote'
 import IntersectionSetup from '../components/IntersectionSetup'
 import NetworkMap from '../components/NetworkMap'
 import { toggleCenter } from '../lib/intersectionView'
-import { LANE_LEGEND } from '../lib/networkView'
+import { curatedEdgeView, LANE_LEGEND } from '../lib/networkView'
 
 /** What a map click selected; the editor only ever sees one at a time. */
 type Selection =
@@ -50,6 +52,12 @@ export default function NetworkPage({
   const [centerJunctionIds, setCenterJunctionIds] = useState<string[] | null>(
     null,
   )
+  // The saved street definitions, reported by IntersectionSetup. The map uses
+  // them to draw only the arms the phases actually run.
+  const [curation, setCuration] = useState<IntersectionDoc | null>(null)
+  // "Show original drawing" reveals every road again, including ones that were
+  // excluded, so a missed lane can be found and named.
+  const [showOriginal, setShowOriginal] = useState(false)
   // Which project the rendered network belongs to, so a re-fetch keeps the
   // map (and the editor's success note) on screen while the new body loads.
   const shownProject = useRef<string | null>(null)
@@ -64,6 +72,8 @@ export default function NetworkPage({
       setNetwork(null)
       setSelection(null)
       setCenterJunctionIds(null)
+      setCuration(null)
+      setShowOriginal(false)
     }
 
     getNetwork(projectId)
@@ -81,6 +91,24 @@ export default function NetworkPage({
 
   const backendUnreachable = error instanceof ApiError && error.code === 'NETWORK'
   const warnings = network?.warnings ?? []
+
+  // Curated drawing: only kept arms touch the selected centre. `null` means
+  // "draw the original network" (nothing curated yet, or the toggle is on).
+  const curated = useMemo(() => {
+    if (
+      network === null ||
+      curation === null ||
+      centerJunctionIds === null ||
+      centerJunctionIds.length === 0 ||
+      showOriginal
+    ) {
+      return null
+    }
+    return curatedEdgeView(network.edges, curation, centerJunctionIds)
+  }, [network, curation, centerJunctionIds, showOriginal])
+
+  const drawnEdges = curated?.edges ?? network?.edges ?? []
+  const armLabels = curated?.labels ?? null
 
   return (
     <section className="card tab-panel" role="tabpanel" aria-label="Network">
@@ -159,10 +187,34 @@ export default function NetworkPage({
             </div>
           ) : null}
 
+          <div className="map-toolbar">
+            <button
+              type="button"
+              className="button-secondary"
+              aria-pressed={showOriginal}
+              onClick={() => setShowOriginal((value) => !value)}
+            >
+              {showOriginal ? 'Show only my intersection' : 'Show original drawing'}
+            </button>
+            {curated !== null ? (
+              <span className="muted">
+                {curated.edges.length} road
+                {curated.edges.length === 1 ? '' : 's'} in your intersection ·{' '}
+                {curated.hiddenCount} hidden
+              </span>
+            ) : (
+              <span className="muted">
+                Every road in the imported area is shown.
+              </span>
+            )}
+          </div>
+
           <NetworkMap
             network={network}
             targetJunctionId={targetJunctionId}
             centerJunctionIds={centerJunctionIds}
+            edges={drawnEdges}
+            armLabels={armLabels}
             selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
             selectedJunctionId={
               selection?.kind === 'junction' ? selection.id : null
@@ -183,8 +235,11 @@ export default function NetworkPage({
 
           <p className="map-help">
             Click junction dots to build the intersection centre; select a road
-            or a dot to make corrections. Hover over a road to see its lane
-            count, speed, and direction.
+            or a dot to make corrections. Hover over a road to see its name,
+            lanes, speed, and direction.
+            {curated !== null
+              ? ' Only the streets you kept are drawn — use “Show original drawing” if a lane is missing.'
+              : ' “Show only my intersection” hides the other roads once you have named the streets.'}
           </p>
 
           <IntersectionSetup
@@ -192,6 +247,7 @@ export default function NetworkPage({
             network={network}
             centerJunctionIds={centerJunctionIds}
             onCenterChange={setCenterJunctionIds}
+            onCurationChange={setCuration}
             onSaved={() => setAttempt((value) => value + 1)}
           />
 
@@ -199,7 +255,7 @@ export default function NetworkPage({
             <summary>
               <span>
                 <strong>Correct road details</strong>
-                <small>Lane count, speed, direction, turns, and junction type</small>
+                <small>Lane count, speed, direction, and junction type</small>
               </span>
             </summary>
             <Editor

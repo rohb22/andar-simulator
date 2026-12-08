@@ -320,7 +320,10 @@ def baseline_scenario(
             )
         else:
             cycle_s = None
-            description = "priority junction as imported"
+            # SUMO calls this a "priority" junction, but the operator's word
+            # for it is simply "no signal or officer". Never show the internal
+            # type name in product copy.
+            description = "junction as imported with the map (no signal or officer)"
         return scenario, BaselineInfo(
             mode=mode, description=description, cycle_s=cycle_s
         )

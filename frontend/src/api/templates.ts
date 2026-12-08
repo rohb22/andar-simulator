@@ -1,7 +1,8 @@
 /**
  * The two downloadable CSV templates of Task 4.5. The file CONTENT is built in
- * JS (one header + one example row each) and handed to the browser as a Blob
- * object URL — no static files to keep in sync with the parser.
+ * JS (one header + one example row each) and downloaded as a Blob at click
+ * time — no static files to keep in sync with the parser, and no network
+ * request (the template works offline).
  *
  * "Rich format" is the full AGENTS.md §7 schema; "simple totals" is the
  * realistic upload when a client only counted vehicles per time bin, and the
@@ -42,9 +43,30 @@ export const CSV_TEMPLATES: readonly CsvTemplate[] = [
   },
 ]
 
-/** A downloadable object URL for a template; the caller revokes it. */
-export function templateObjectUrl(content: string): string {
-  return URL.createObjectURL(
-    new Blob([content], { type: 'text/csv;charset=utf-8' }),
-  )
+/**
+ * Download one template as a CSV file.
+ *
+ * The Blob URL is created *at click time* and revoked after the browser has
+ * started the download. It is never created during render: React StrictMode
+ * mounts, cleans up and remounts effects in development, and a URL revoked by
+ * that first cleanup makes `<a href>` point at nothing. Chrome then reports
+ * "Failed — no internet connection" even though the file is generated locally
+ * and no network request is involved.
+ */
+export function downloadTemplate(template: CsvTemplate): void {
+  const blob = new Blob([template.content], {
+    type: 'text/csv;charset=utf-8',
+  })
+  const url = URL.createObjectURL(blob)
+  // Attach the anchor: a detached `<a download>` is ignored by some browsers.
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = template.filename
+  anchor.rel = 'noopener'
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  // Revoking immediately can cancel the download in Safari/Firefox.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

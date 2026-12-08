@@ -20,8 +20,6 @@
  */
 
 import {
-  useEffect,
-  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -29,7 +27,7 @@ import {
 } from 'react'
 
 import { ApiError, demandFormData, uploadDemand } from '../api/client'
-import { CSV_TEMPLATES, templateObjectUrl } from '../api/templates'
+import { CSV_TEMPLATES, downloadTemplate } from '../api/templates'
 import type {
   Assumption,
   AssumptionValue,
@@ -99,20 +97,6 @@ export default function DemandPage({ projectId }: DemandPageProps) {
 
   // Only the latest pick may set the label list (text() is asynchronous).
   const pickToken = useRef(0)
-
-  const templateUrls = useMemo(() => {
-    const urls: Record<string, string> = {}
-    for (const template of CSV_TEMPLATES) {
-      urls[template.id] = templateObjectUrl(template.content)
-    }
-    return urls
-  }, [])
-
-  useEffect(() => {
-    return () => {
-      for (const url of Object.values(templateUrls)) URL.revokeObjectURL(url)
-    }
-  }, [templateUrls])
 
   // A new accepted summary re-seeds the controls with what the backend used.
   // Done here (not in an effect) so the values arrive with the same render.
@@ -266,17 +250,21 @@ export default function DemandPage({ projectId }: DemandPageProps) {
         <ul className="template-links">
           {CSV_TEMPLATES.map((template) => (
             <li key={template.id}>
-              <a
+              <button
+                type="button"
                 className="button-link"
-                href={templateUrls[template.id]}
-                download={template.filename}
+                onClick={() => downloadTemplate(template)}
               >
                 {template.label}
-              </a>
+              </button>
               <span className="muted">{template.hint}</span>
             </li>
           ))}
         </ul>
+        <p className="muted">
+          Templates are made in this browser, so they download even without an
+          internet connection.
+        </p>
       </details>
 
       <form className="demand-upload" onSubmit={upload}>

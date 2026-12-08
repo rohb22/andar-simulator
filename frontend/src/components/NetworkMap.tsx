@@ -38,6 +38,7 @@ import {
   approachMarkers,
   laneColor,
   shapeBounds,
+  type CuratedArmLabel,
   type LonLat,
   type ShapeBounds,
 } from '../lib/networkView'
@@ -73,6 +74,39 @@ function approachIcon(label: string): L.DivIcon {
     html: label,
     iconSize: [20, 20],
     iconAnchor: [10, 10],
+  })
+}
+
+/** Escape a street name before it goes into a `divIcon`'s HTML string. */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case '&':
+        return '&amp;'
+      case '<':
+        return '&lt;'
+      case '>':
+        return '&gt;'
+      case '"':
+        return '&quot;'
+      default:
+        return '&#39;'
+    }
+  })
+}
+
+/**
+ * The street-name pill on a kept arm. Unlike the small compass circle it has
+ * no fixed width: the CSS lets it grow with the name.
+ */
+function armIcon(text: string): L.DivIcon {
+  return L.divIcon({
+    className: 'arm-label-anchor',
+    // The outer element stays at the edge midpoint (Leaflet owns its
+    // transform); the pill inside is centred on it by CSS.
+    html: `<span class="arm-label">${escapeHtml(text)}</span>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
   })
 }
 
@@ -120,6 +154,16 @@ interface NetworkMapProps {
    * those dots get the centre ring and the target-junction fallback is off.
    */
   centerJunctionIds?: string[] | null
+  /**
+   * The roads to draw. Omitted = every network edge (the original drawing);
+   * NetworkPage passes only the kept arms when a curation is applied.
+   */
+  edges?: ReadonlyArray<Edge>
+  /**
+   * Street-name labels for the curated view. Omitted or `null` = derive the
+   * normal compass labels from the drawn edges.
+   */
+  armLabels?: ReadonlyArray<CuratedArmLabel> | null
   /** Selected by a map click; lifted to NetworkPage for the editor. */
   selectedEdgeId?: string | null
   selectedJunctionId?: string | null
@@ -131,6 +175,8 @@ export default function NetworkMap({
   network,
   targetJunctionId,
   centerJunctionIds = null,
+  edges = network.edges,
+  armLabels = null,
   selectedEdgeId = null,
   selectedJunctionId = null,
   onEdgeClick,
@@ -142,13 +188,28 @@ export default function NetworkMap({
     [centerJunctionIds],
   )
 
-  // Recomputed only when the edge set changes (an edit re-fetch hands over a
-  // new array), so FitBounds refits on a genuinely different network.
+  // Recomputed only when the drawn edge set changes (an edit or a curation),
+  // so FitBounds refits on a genuinely different view.
   const bounds = useMemo(
-    () => shapeBounds(network.edges.map((edge) => edge.shape)),
-    [network.edges],
+    () => shapeBounds(edges.map((edge) => edge.shape)),
+    [edges],
   )
-  const labels = useMemo(() => approachMarkers(network.edges), [network.edges])
+  const markers = useMemo(() => {
+    if (armLabels !== null) {
+      return armLabels.map((label) => ({
+        key: `arm:${label.edgeId}`,
+        text: label.text,
+        position: label.position,
+        kind: 'name' as const,
+      }))
+    }
+    return approachMarkers(edges).map((marker) => ({
+      key: `approach:${marker.edge.id}`,
+      text: marker.label,
+      position: marker.position,
+      kind: 'compass' as const,
+    }))
+  }, [armLabels, edges])
 
   return (
     <MapContainer
@@ -161,7 +222,7 @@ export default function NetworkMap({
       <TileLayer url={OSM_TILES} attribution={OSM_ATTRIBUTION} maxZoom={19} />
       <FitBounds bounds={bounds} />
 
-      {network.edges.map((edge) => {
+      {edges.map((edge) => {
         const isSelected = edge.id === selectedEdgeId
         return (
           <Polyline
@@ -254,11 +315,15 @@ export default function NetworkMap({
         )
       })}
 
-      {labels.map(({ edge, label, position }) => (
+      {markers.map((marker) => (
         <Marker
-          key={`approach:${edge.id}`}
-          position={toLatLng(position)}
-          icon={approachIcon(label)}
+          key={marker.key}
+          position={toLatLng(marker.position)}
+          icon={
+            marker.kind === 'name'
+              ? armIcon(marker.text)
+              : approachIcon(marker.text)
+          }
           interactive={false}
         />
       ))}

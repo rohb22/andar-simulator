@@ -28,8 +28,8 @@ import {
   useSearchParams,
 } from 'react-router-dom'
 
-import { getProject, switchJunction } from './api/client'
-import type { JunctionCandidate, Project } from './api/types'
+import { getProject } from './api/client'
+import type { Project } from './api/types'
 import { AppFooter, AppNav } from './components/AppChrome'
 import ConfirmDelete from './components/ConfirmDelete'
 import ErrorNote from './components/ErrorNote'
@@ -56,18 +56,12 @@ function isTabId(value: string | null): value is TabId {
   return TABS.some((tab) => tab.id === value)
 }
 
-/** Router state handed over by a successful create (POST /projects 201). */
-interface CreatedProjectState {
-  project?: Project
-  junctionCandidates?: JunctionCandidate[]
-}
-
 function formatCreatedAt(createdAt: string): string {
   const date = new Date(createdAt)
   return Number.isNaN(date.getTime()) ? createdAt : date.toLocaleString()
 }
 
-// --- Project page: header, starting junction, tab shells --------------------
+// --- Project page: header and tab shells ------------------------------------
 
 function ProjectPage() {
   const { id } = useParams()
@@ -76,20 +70,9 @@ function ProjectPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  // Capture the create response once: tab clicks must not lose the candidate
-  // list even if the router replaces the history entry.
-  const [created] = useState<CreatedProjectState>(
-    () => (location.state ?? {}) as CreatedProjectState,
+  const [project, setProject] = useState<Project | null>(
+    () => ((location.state ?? {}) as { project?: Project }).project ?? null,
   )
-
-  const [project, setProject] = useState<Project | null>(created.project ?? null)
-  const [candidates] = useState<JunctionCandidate[]>(
-    created.junctionCandidates ?? [],
-  )
-  const [showCandidates, setShowCandidates] = useState(candidates.length > 0)
-  const [switching, setSwitching] = useState<string | null>(null)
-  const [switchNote, setSwitchNote] = useState<string | null>(null)
-  const [switchError, setSwitchError] = useState<unknown>(null)
   const [loadError, setLoadError] = useState<unknown>(null)
 
   useEffect(() => {
@@ -108,25 +91,6 @@ function ProjectPage() {
       cancelled = true
     }
   }, [projectId])
-
-  async function switchToJunction(junctionId: string) {
-    if (projectId === '' || switching !== null) return
-
-    setSwitching(junctionId)
-    setSwitchError(null)
-    setSwitchNote(null)
-
-    try {
-      const result = await switchJunction(projectId, junctionId)
-      setProject(result.project)
-      // Verbatim: the backend explains when the switch cleared the demand.
-      if (result.note !== undefined) setSwitchNote(result.note)
-    } catch (cause) {
-      setSwitchError(cause)
-    } finally {
-      setSwitching(null)
-    }
-  }
 
   const requestedTab = searchParams.get('tab')
   const activeTab: TabId = isTabId(requestedTab) ? requestedTab : 'network'
@@ -178,68 +142,6 @@ function ProjectPage() {
 
       {loadError !== null ? (
         <ErrorNote error={loadError} title="Could not load the project" />
-      ) : null}
-
-      {showCandidates && candidates.length > 0 ? (
-        <section className="card attention-card">
-          <span className="eyebrow">Starting point</span>
-          <h2>We picked a starting junction</h2>
-          <p>
-            Step 1 is where you click the dot(s) that make up the intersection
-            and name the streets. Start from this node if it matches the real
-            crossing, or ignore it and click the right dots on the map.
-            Changing the starting junction removes traffic counts already added.
-          </p>
-          <ul className="candidate-list">
-            {candidates.map((candidate) => {
-              const active = project?.junction_id === candidate.id
-              return (
-                <li
-                  key={candidate.id}
-                  className={active ? 'candidate active' : 'candidate'}
-                >
-                  <div>
-                    <strong>{candidate.label}</strong>{' '}
-                    <span className="muted">{candidate.id}</span>
-                    <div className="muted">
-                      {candidate.incoming_edges} incoming edges ·{' '}
-                      {candidate.junction_type}
-                    </div>
-                  </div>
-                  {active ? (
-                    <span className="badge">Selected</span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => switchToJunction(candidate.id)}
-                      disabled={switching !== null}
-                    >
-                      {switching === candidate.id
-                        ? 'Switching…'
-                        : 'Start from this node'}
-                    </button>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-
-          {switchNote !== null ? (
-            <p className="note" role="status">
-              {switchNote}
-            </p>
-          ) : null}
-
-          <ErrorNote error={switchError} title="Could not switch junction" />
-
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => setShowCandidates(false)}
-          >
-            Hide
-          </button>
-        </section>
       ) : null}
 
       <div className="tab-bar" role="tablist" aria-label="Project sections">

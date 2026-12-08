@@ -108,3 +108,25 @@ Results and plan cards show **`Compared with: <description>`** above the verdict
 banner, built from the result's `baseline.description` (backend product copy,
 verbatim). The plan `text` already carries the same line after `Expected:` — do
 not duplicate or rewrite it. A stored result without `baseline` shows no line.
+
+## Step 1 map: only the intersection you defined
+
+Once the curated centre and street roles are known, the map draws **only kept
+arms** (`entering` / `exiting`) and labels each street once with its curated
+name (falling back to the OSM name, then the compass label). Excluded roads,
+roads that do not touch the centre, and internal centre edges are hidden.
+
+A secondary **Show original drawing** button toggles the full imported network
+(and its compass labels) so a missed lane can be found; the button then reads
+**Show only my intersection**. The curated state is driven by the same document
+the setup panel saves, so saving updates the drawing without a reload. Never
+show the raw SUMO junction word `priority` to the operator: use
+**Unregulated — no signal or officer**, **Signalized — traffic lights**, or
+**Give-way rules — no signal (map default)**.
+
+## No turn bans
+
+Turn banning is not offered in the road editor. The rotation holds one
+direction at a time and allows every turn from it; a ban would contradict the
+printed plan. The backend op remains part of the API for stored projects, but
+no screen stages it.

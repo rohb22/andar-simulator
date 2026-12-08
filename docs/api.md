@@ -146,7 +146,7 @@ class BaselineInfo(BaseModel):
     # Finished product copy:
     #   unregulated: "unregulated junction (no signal or officer)"
     #   imported:    "signal program imported with the map (cycle 72 s, 3 phase(s))"
-    #                or "priority junction as imported"
+    #                or "junction as imported with the map (no signal or officer)"
     #   entered:     "your entered current plan (cycle 118 s — Northbound 40 s,
     #                 Eastbound 30 s, ...)"
     description: str

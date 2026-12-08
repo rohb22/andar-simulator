@@ -63,6 +63,11 @@ export default function HelpPage() {
           and other roads that are not part of the junction. Only kept streets
           get phases, so the plan matches what enforcers see on site.
         </p>
+        <p>
+          After you save, the map draws only the streets you kept, with their
+          names. If a road is missing, press <strong>Show original drawing</strong>
+          to see every road in the imported area and add it back.
+        </p>
       </section>
 
       <section className="card help-section">
@@ -95,6 +100,10 @@ export default function HelpPage() {
           periods show <strong>No counts yet</strong> and are never filled in
           silently.
         </p>
+        <p>
+          The templates are created in this browser, so downloading one needs
+          no internet connection.
+        </p>
       </section>
 
       <section className="card help-section">
@@ -118,6 +127,12 @@ export default function HelpPage() {
             before expecting a plan.
           </li>
         </ul>
+        <p>
+          Every result also says <strong>Compared with:</strong> — normally the
+          junction with no signal or officer, or the signal program that came
+          with the map, or the current timing you entered. That line tells you
+          what “current” meant for the verdict.
+        </p>
         <p>
           The match check compares the simulation with the counts you uploaded.
           On the GEH scale, most comparisons below 5 mean the simulation is

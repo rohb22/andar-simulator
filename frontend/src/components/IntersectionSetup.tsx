@@ -44,6 +44,11 @@ interface IntersectionSetupProps {
   /** The selected centre dots; `null` until the curation is loaded. */
   centerJunctionIds: string[] | null
   onCenterChange: (junctionIds: string[]) => void
+  /**
+   * The full saved document, so the map can draw only the kept arms. Fires on
+   * load and after every save, with the same document this panel is editing.
+   */
+  onCurationChange?: (document: IntersectionDoc) => void
   /** After a save: refetch the network geometry (status/labels may change). */
   onSaved?: () => void
 }
@@ -68,6 +73,7 @@ export default function IntersectionSetup({
   network,
   centerJunctionIds,
   onCenterChange,
+  onCurationChange,
   onSaved,
 }: IntersectionSetupProps) {
   const [document, setDocument] = useState<IntersectionDoc | null>(null)
@@ -97,6 +103,7 @@ export default function IntersectionSetup({
         setResponse(body)
         setDocument(body.intersection)
         onCenterChange(body.intersection.center_junctions)
+        onCurationChange?.(body.intersection)
         return getPhases(projectId)
           .then((phases) => {
             if (!cancelled) {
@@ -170,6 +177,7 @@ export default function IntersectionSetup({
       setResponse(result)
       setDocument(result.intersection)
       onCenterChange(result.intersection.center_junctions)
+      onCurationChange?.(result.intersection)
       setNote(result.note ?? null)
       onSaved?.()
 

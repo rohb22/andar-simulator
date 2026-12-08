@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest'
 
-import type { Edge } from '../api/types'
+import type { Edge, IntersectionDoc } from '../api/types'
 import {
   approachMarkers,
+  curatedEdgeView,
   edgeMidpoint,
   LANE_COLORS,
   LANE_LEGEND,
@@ -133,6 +134,147 @@ it('pairs only labeled edges with their midpoint', () => {
   expect(markers[0].label).toBe('N')
   expect(markers[0].edge.id).toBe('e1')
   expect(markers[0].position[1]).toBeCloseTo(0.005, 10)
+})
+
+// --- Curated drawing ---------------------------------------------------------
+
+function doc(
+  edges: IntersectionDoc['edges'],
+  center: string[] = ['J1'],
+): IntersectionDoc {
+  return { center_junctions: center, edges, phase_order: [] }
+}
+
+it('draws only kept arms and labels one width per street pair', () => {
+  const entering = edge({
+    id: '201',
+    from_junction: 'A',
+    to_junction: 'J1',
+    name: 'X Street',
+    label: 'N',
+    shape: [
+      [0, 0],
+      [0, 0.01],
+    ],
+  })
+  const exiting = edge({
+    id: '-201',
+    from_junction: 'J1',
+    to_junction: 'A',
+    name: 'X Street',
+    label: 'N',
+    shape: [
+      [0, 0.01],
+      [0, 0],
+    ],
+  })
+  const excluded = edge({
+    id: '202',
+    from_junction: 'J1',
+    to_junction: 'B',
+    name: 'Service road',
+    shape: [
+      [0.01, 0],
+      [0.02, 0],
+    ],
+  })
+  const unrelated = edge({
+    id: '300',
+    from_junction: 'X',
+    to_junction: 'Y',
+    name: 'Elsewhere',
+    shape: [
+      [1, 1],
+      [1.01, 1],
+    ],
+  })
+  const internal = edge({
+    id: '500',
+    from_junction: 'J1',
+    to_junction: 'J2',
+    name: 'Inside',
+    shape: [
+      [0, 0],
+      [0.001, 0],
+    ],
+  })
+
+  const view = curatedEdgeView(
+    [entering, exiting, excluded, unrelated, internal],
+    doc({
+      '201': { name: 'X Street', role: 'entering' },
+      '-201': { name: 'X Street', role: 'exiting' },
+      '202': { name: 'Service road', role: 'excluded' },
+      '300': { name: 'Elsewhere', role: 'entering' },
+      '500': { name: 'Inside', role: 'entering' },
+    }),
+    ['J1', 'J2'],
+  )
+
+  expect(view.edges.map((entry) => entry.id).sort()).toEqual(['-201', '201'])
+  expect(view.hiddenCount).toBe(3)
+  expect(view.labels).toHaveLength(1)
+  expect(view.labels[0].text).toBe('X Street')
+  expect(view.labels[0].edgeId).toBe('201')
+})
+
+it('uses the OSM name, then the compass label, then the pair id', () => {
+  const osmNamed = edge({
+    id: '201',
+    from_junction: 'A',
+    to_junction: 'J1',
+    name: 'OSM name',
+    label: 'N',
+    shape: [
+      [0, 0],
+      [0, 0.01],
+    ],
+  })
+  const labelled = edge({
+    id: '202',
+    from_junction: 'B',
+    to_junction: 'J1',
+    name: '',
+    label: 'E',
+    shape: [
+      [0.01, 0],
+      [0, 0],
+    ],
+  })
+  const bare = edge({
+    id: '203',
+    from_junction: 'C',
+    to_junction: 'J1',
+    name: '',
+    shape: [
+      [0.01, 0.01],
+      [0, 0],
+    ],
+  })
+
+  const view = curatedEdgeView(
+    [osmNamed, labelled, bare],
+    doc({
+      '201': { name: null, role: 'entering' },
+      '202': { name: '   ', role: 'entering' },
+      '203': { name: null, role: 'entering' },
+    }),
+    ['J1'],
+  )
+
+  const names = view.labels.map((label) => label.text).sort()
+  expect(names).toEqual(['E', 'OSM name', 'road 203'])
+})
+
+it('an empty centre leaves every edge on the original drawing', () => {
+  const one = edge({ id: '201', shape: [[0, 0], [0, 0.01]] })
+  const two = edge({ id: '202', shape: [[0.01, 0], [0, 0]] })
+
+  const view = curatedEdgeView([one, two], doc({}, []), [])
+
+  expect(view.edges.map((entry) => entry.id)).toEqual(['201', '202'])
+  expect(view.labels).toEqual([])
+  expect(view.hiddenCount).toBe(0)
 })
 
 /** Minimal `Edge` for the helpers under test; defaults are arbitrary. */

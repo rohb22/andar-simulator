@@ -4,6 +4,7 @@ import type { EditOp, JunctionType } from '../api/types'
 import {
   addOp,
   isJunctionType,
+  junctionTypeLabel,
   opContext,
   opsEqual,
   opsForEdge,
@@ -117,15 +118,24 @@ it('summarizes every op as one plain line', () => {
       allowed: true,
     }),
   ).toBe('re-allow 201 → -202')
-  expect(summarizeOp(JUNCTION_PRIORITY)).toBe('junction J1 → priority')
+  expect(summarizeOp(JUNCTION_PRIORITY)).toBe(
+    'junction J1 → Give-way rules — no signal (map default)',
+  )
 })
 
 it('keeps the list order in summarizeOps', () => {
   expect(summarizeOps([BAN_TURN, LANE_201, JUNCTION_PRIORITY])).toEqual([
     'ban 201 → -202',
     'edge 201 → 2 lanes',
-    'junction J1 → priority',
+    'junction J1 → Give-way rules — no signal (map default)',
   ])
+})
+
+it('never shows the raw SUMO word "priority" as a junction label', () => {
+  expect(junctionTypeLabel('priority')).not.toContain('priority')
+  expect(junctionTypeLabel('unregulated')).toContain('no signal or officer')
+  expect(junctionTypeLabel('traffic_light')).toContain('traffic lights')
+  expect(junctionTypeLabel('something_else')).toBe('something_else')
 })
 
 // --- opsEqual ----------------------------------------------------------------

@@ -24,10 +24,27 @@ export const SPEED_KMH_MAX = 100
 
 /** The only three editable junction types (`SetJunctionTypeOp.jtype`). */
 export const JUNCTION_TYPES: readonly JunctionType[] = [
+  'unregulated',
   'traffic_light',
   'priority',
-  'unregulated',
 ]
+
+/**
+ * Plain-language names for the junction types. SUMO's internal name for
+ * give-way control is `priority`; that word is not shown to the operator
+ * because it is not what the junction does — either an officer or signal
+ * controls it, or traffic gives way without one.
+ */
+export const JUNCTION_TYPE_LABELS: Readonly<Record<JunctionType, string>> = {
+  unregulated: 'Unregulated — no signal or officer',
+  traffic_light: 'Signalized — traffic lights',
+  priority: 'Give-way rules — no signal (map default)',
+}
+
+/** A junction type as the operator reads it; unknown types stay verbatim. */
+export function junctionTypeLabel(value: string): string {
+  return isJunctionType(value) ? JUNCTION_TYPE_LABELS[value] : value
+}
 
 /** Runtime guard for a junction type read back from the API. */
 export function isJunctionType(value: string): value is JunctionType {
@@ -116,7 +133,7 @@ export function summarizeOp(op: EditOp): string {
         ? `re-allow ${op.from_edge} → ${op.to_edge}`
         : `ban ${op.from_edge} → ${op.to_edge}`
     case 'set_junction_type':
-      return `junction ${op.junction_id} → ${op.jtype}`
+      return `junction ${op.junction_id} → ${junctionTypeLabel(op.jtype)}`
     default:
       return 'unknown edit op'
   }
@@ -203,7 +220,7 @@ export function validateOpsLocally(
       case 'set_junction_type':
         if (!isJunctionType(op.jtype)) {
           messages.push(
-            `junction ${op.junction_id}: type "${op.jtype}" is not traffic_light, priority or unregulated`,
+            `junction ${op.junction_id}: type "${op.jtype}" is not unregulated, signalized or give-way rules`,
           )
         }
         break

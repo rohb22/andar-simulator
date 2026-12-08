@@ -8,7 +8,7 @@
  * `[lat, lon]`; the map component flips the pair at the boundary.
  */
 
-import type { Edge } from '../api/types'
+import type { Edge, IntersectionDoc } from '../api/types'
 
 /** One polyline vertex, `[lon, lat]`, as the API sends it. */
 export type LonLat = [number, number]
@@ -155,4 +155,92 @@ export function approachMarkers(
     markers.push({ edge, label, position })
   }
   return markers
+}
+
+/** One street-name pill on a kept arm, already positioned for Leaflet. */
+export interface CuratedArmLabel {
+  edgeId: string
+  text: string
+  position: LonLat
+}
+
+/** What the curated map draws: only kept arms, with one label per street. */
+export interface CuratedEdgeView {
+  edges: Edge[]
+  labels: CuratedArmLabel[]
+  /** Roads the curation removed from the drawing (excluded or not involved). */
+  hiddenCount: number
+}
+
+/** `-201` → `201`; ids without the reverse prefix are their own pair key. */
+function roadPairKey(edgeId: string): string {
+  return edgeId.startsWith('-') ? edgeId.slice(1) : edgeId
+}
+
+/**
+ * Apply the street curation to the map drawing.
+ *
+ * A road is kept when it touches one of the selected centre dots and its
+ * curation role is `entering` or `exiting`. Everything else — driveways the
+ * operator excluded, roads that belong to a different crossing, and internal
+ * edges between centre dots — is hidden, so the map shows the intersection the
+ * phases actually describe. One label is emitted per street pair (the
+ * entering direction first) because a two-way street is one street to the
+ * operator.
+ *
+ * An empty centre means "nothing curated yet": every edge is returned and the
+ * caller draws its normal compass labels. The name falls back to the OSM street
+ * name, then the compass label, then `road <pair>` — never an empty pill.
+ */
+export function curatedEdgeView(
+  edges: ReadonlyArray<Edge>,
+  document: IntersectionDoc,
+  centerJunctionIds: ReadonlyArray<string>,
+): CuratedEdgeView {
+  const centre = new Set(centerJunctionIds)
+  if (centre.size === 0) {
+    return { edges: [...edges], labels: [], hiddenCount: 0 }
+  }
+
+  const kept: Edge[] = []
+  const byPair = new Map<string, { edge: Edge; entering: boolean }>()
+
+  for (const edge of edges) {
+    const fromIn = centre.has(edge.from_junction)
+    const toIn = centre.has(edge.to_junction)
+    if (!fromIn && !toIn) continue
+    if (fromIn && toIn) continue // internal edge, part of the junction itself
+
+    const direction = toIn ? 'entering' : 'exiting'
+    const role = document.edges[edge.id]?.role ?? direction
+    if (role === 'excluded') continue
+
+    kept.push(edge)
+    const key = roadPairKey(edge.id)
+    const current = byPair.get(key)
+    if (current === undefined || (role === 'entering' && !current.entering)) {
+      byPair.set(key, { edge, entering: role === 'entering' })
+    }
+  }
+
+  const labels: CuratedArmLabel[] = []
+  for (const { edge } of byPair.values()) {
+    const position = edgeMidpoint(edge.shape)
+    if (position === null) continue
+    const curatedName = document.edges[edge.id]?.name?.trim() ?? ''
+    const osmName = edge.name.trim()
+    const text =
+      curatedName !== ''
+        ? curatedName
+        : osmName !== ''
+          ? osmName
+          : (edge.label ?? `road ${roadPairKey(edge.id)}`)
+    labels.push({ edgeId: edge.id, text, position })
+  }
+
+  return {
+    edges: kept,
+    labels,
+    hiddenCount: edges.length - kept.length,
+  }
 }

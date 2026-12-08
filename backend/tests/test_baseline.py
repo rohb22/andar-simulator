@@ -235,7 +235,9 @@ def test_imported_baseline_at_a_priority_junction_says_so(tmp_path: Path) -> Non
     )
 
     assert scenario.net_path == net_path
-    assert info.description == "priority junction as imported"
+    assert info.description == (
+        "junction as imported with the map (no signal or officer)"
+    )
     assert info.cycle_s is None
 
 
