@@ -32,6 +32,66 @@ export function isJobActive(status: JobStatus | null | undefined): boolean {
   return status === 'queued' || status === 'running'
 }
 
+// --- Reconnect after leaving the page ---------------------------------------
+
+const ACTIVE_JOB_PREFIX = 'andar.activeJob.'
+
+/** Per-project storage key; one project has at most one active job. */
+export function activeJobStorageKey(projectId: string): string {
+  return `${ACTIVE_JOB_PREFIX}${projectId}`
+}
+
+/**
+ * Remember the running job id for this project, so returning to Step 3 can
+ * reconnect instead of showing a fresh "Find a better plan" button while the
+ * backend is still working. Storage failures (private mode, quota) are ignored:
+ * the job still runs, only the reconnect convenience is lost.
+ */
+export function storeActiveJobId(
+  projectId: string,
+  jobId: string,
+  storage: Storage | null = typeof window === 'undefined'
+    ? null
+    : window.localStorage,
+): void {
+  try {
+    storage?.setItem(activeJobStorageKey(projectId), jobId)
+  } catch {
+    // A blocked localStorage must never break starting a job.
+  }
+}
+
+/** The remembered job id, or null when there is nothing to reconnect to. */
+export function readActiveJobId(
+  projectId: string,
+  storage: Storage | null = typeof window === 'undefined'
+    ? null
+    : window.localStorage,
+): string | null {
+  try {
+    const value = storage?.getItem(activeJobStorageKey(projectId))
+    return value === null || value === undefined || value.trim() === ''
+      ? null
+      : value
+  } catch {
+    return null
+  }
+}
+
+/** Forget the remembered job (done, failed, or unknown to the backend). */
+export function clearActiveJobId(
+  projectId: string,
+  storage: Storage | null = typeof window === 'undefined'
+    ? null
+    : window.localStorage,
+): void {
+  try {
+    storage?.removeItem(activeJobStorageKey(projectId))
+  } catch {
+    // Ignore: see storeActiveJobId.
+  }
+}
+
 export interface PollJobOptions {
   /** Defaults to `POLL_INTERVAL_MS` (2 s). */
   intervalMs?: number

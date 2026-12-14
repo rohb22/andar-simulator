@@ -3,8 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Job } from '../api/types'
 import {
   POLL_INTERVAL_MS,
+  activeJobStorageKey,
+  clearActiveJobId,
   isJobActive,
   pollJob,
+  readActiveJobId,
+  storeActiveJobId,
 } from './jobPoll'
 
 // The polling state machine, driven by fake timers: no real waiting, no React,
@@ -19,6 +23,39 @@ afterEach(() => {
 })
 
 const JOB_ID = 'j_462efdf1'
+
+function memoryStorage(): Storage {
+  const values = new Map<string, string>()
+  return {
+    get length() {
+      return values.size
+    },
+    clear: () => values.clear(),
+    getItem: (key: string) => values.get(key) ?? null,
+    key: (index: number) => [...values.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      values.delete(key)
+    },
+    setItem: (key: string, value: string) => {
+      values.set(key, value)
+    },
+  }
+}
+
+it('remembers one running job per project for reconnecting', () => {
+  const storage = memoryStorage()
+
+  expect(readActiveJobId('p_1', storage)).toBeNull()
+  storeActiveJobId('p_1', 'j_1', storage)
+  storeActiveJobId('p_2', 'j_2', storage)
+  expect(readActiveJobId('p_1', storage)).toBe('j_1')
+  expect(readActiveJobId('p_2', storage)).toBe('j_2')
+  expect(storage.getItem(activeJobStorageKey('p_1'))).toBe('j_1')
+
+  clearActiveJobId('p_1', storage)
+  expect(readActiveJobId('p_1', storage)).toBeNull()
+  expect(readActiveJobId('p_2', storage)).toBe('j_2')
+})
 
 function makeJob(overrides: Partial<Job> = {}): Job {
   return {

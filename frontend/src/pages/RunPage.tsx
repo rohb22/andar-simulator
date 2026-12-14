@@ -33,7 +33,13 @@ import {
 import type { BaselineMode, DemandSummary, Job } from '../api/types'
 import ErrorNote from '../components/ErrorNote'
 import ResultsView from '../components/ResultsView'
-import { isJobActive, pollJob } from '../lib/jobPoll'
+import {
+  clearActiveJobId,
+  isJobActive,
+  pollJob,
+  readActiveJobId,
+  storeActiveJobId,
+} from '../lib/jobPoll'
 import {
   BASELINE_OPTIONS,
   CLEARANCE_PER_CHANGE_S,
@@ -118,6 +124,45 @@ export default function RunPage({ projectId }: RunPageProps) {
     }
   }, [projectId])
 
+  // Returning to Step 3 while a job is still running must reconnect instead of
+  // showing a fresh start button. The id is remembered per project; a done or
+  // failed job is shown once and then forgotten.
+  useEffect(() => {
+    if (projectId === '') return
+    const stored = readActiveJobId(projectId)
+    if (stored === null) return
+
+    let cancelled = false
+    getJob(stored)
+      .then((next) => {
+        if (cancelled) return
+        setJob(next)
+        if (!isJobActive(next.status)) clearActiveJobId(projectId)
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return
+        if (cause instanceof ApiError && cause.code === 'NOT_FOUND') {
+          clearActiveJobId(projectId)
+          return
+        }
+        setPollError(cause)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
+
+  // Remember the active job while it runs; forget it as soon as it settles.
+  useEffect(() => {
+    if (job === null) return
+    if (isJobActive(job.status)) {
+      storeActiveJobId(projectId, job.id)
+    } else {
+      clearActiveJobId(projectId)
+    }
+  }, [job, projectId])
+
   // Poll the job every 2 s until it is done or failed (the state machine is
   // `lib/jobPoll.ts`, unit-tested). Only the id and status are dependencies, so
   // a step/progress update does not restart the loop; a status change does,
@@ -183,6 +228,7 @@ export default function RunPage({ projectId }: RunPageProps) {
         projectId,
         optimizeRequest(runnablePeriods, cycle, minHold, baselineInput.request),
       )
+      storeActiveJobId(projectId, created.id)
       setJob(created)
     } catch (cause) {
       setStartError(cause)
