@@ -32,7 +32,6 @@ import type {
   PlanOutput,
   SimulateResult,
 } from '../api/types'
-import { assumptionValueText } from '../lib/demandView'
 import {
   comparedWithText,
   planWhyText,
@@ -246,44 +245,6 @@ function ApproachDelayTable({ period }: { period: PlanOutput }) {
   )
 }
 
-function AssumptionsList({ period }: { period: PlanOutput }) {
-  return (
-    <section className="result-section" aria-label="Demand basis">
-      <h4>Demand basis</h4>
-      <p>
-        <strong>{period.demand_basis}</strong>
-      </p>
-      {period.assumptions.length === 0 ? (
-        <p className="muted">
-          No assumptions — the uploaded data carried its own approach, turn and
-          class split.
-        </p>
-      ) : (
-        <ul className="assumption-list">
-          {period.assumptions.map((assumption, index) => (
-            <li key={`${index}:${assumption.kind}`} className="assumption-item">
-              <p>
-                <span className="assumed-tag">assumed</span>{' '}
-                <strong>{assumption.kind}</strong> — {assumption.detail}
-              </p>
-              {assumption.values === null ? null : (
-                <p className="muted">
-                  values used:{' '}
-                  <code>
-                    {Object.entries(assumption.values)
-                      .map(([key, value]) => `${key}=${assumptionValueText(value)}`)
-                      .join(' · ')}
-                  </code>
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
 function CandidateTable({ period }: { period: PlanOutput }) {
   // Additive raw payload: only present when the stored result kept it. Absent
   // -> say so; never fabricate a candidate list.
@@ -392,7 +353,6 @@ function PeriodResult({ period }: { period: PlanOutput }) {
         </section>
         <ApproachDelayTable period={period} />
         <ValidationBlock report={period.validation} />
-        <AssumptionsList period={period} />
         <CandidateTable period={period} />
       </details>
     </article>

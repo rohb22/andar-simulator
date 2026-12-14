@@ -27,8 +27,7 @@ import {
   type DemoIndex,
   type DemoProject,
 } from '../api/demo'
-import type { Assumption, DemandSummary } from '../api/types'
-import { assumptionValueText } from '../lib/demandView'
+import type { DemandSummary } from '../api/types'
 import NetworkMap from '../components/NetworkMap'
 import OperationalPlanCard from '../components/OperationalPlanCard'
 import ResultsView from '../components/ResultsView'
@@ -413,18 +412,6 @@ function DemoNetworkTab({ demo }: { demo: DemoProject }) {
 
 // --- Demand tab --------------------------------------------------------------
 
-function assumptionValuesLine(assumption: Assumption) {
-  if (assumption.values === null) return null
-  const values = Object.entries(assumption.values)
-    .map(([key, value]) => `${key}=${assumptionValueText(value)}`)
-    .join(' · ')
-  return (
-    <p className="muted">
-      values used: <code>{values}</code>
-    </p>
-  )
-}
-
 function DemoDemandTab({ demo }: { demo: DemoProject }) {
   const demand: DemandSummary = demo.demand.demand
 
@@ -483,60 +470,7 @@ function DemoDemandTab({ demo }: { demo: DemoProject }) {
         </table>
       </section>
 
-      {demand.periods.some((period) => period.assumed_zero.length > 0) ? (
-        <div className="note">
-          <p>
-            <strong>assumed</strong> — rows the upload left empty:
-          </p>
-          <ul>
-            {demand.periods.flatMap((period) =>
-              period.assumed_zero.map((row) => (
-                <li key={`${period.id}:${row}`}>
-                  <span className="assumed-tag">assumed</span>{' '}
-                  <code>
-                    {period.label}: {row}
-                  </code>
-                </li>
-              )),
-            )}
-          </ul>
-        </div>
-      ) : null}
 
-      <section className="demand-assumptions" aria-label="Assumptions applied">
-        <h3>Assumptions applied</h3>
-        {demand.assumptions.length === 0 ? (
-          <p className="muted">
-            None — full-format data carries its own approach, turn, class and
-            counts.
-          </p>
-        ) : (
-          <ul className="assumption-list">
-            {demand.assumptions.map((assumption, index) => (
-              <li key={`${index}:${assumption.kind}`} className="assumption-item">
-                <p>
-                  <span className="assumed-tag">assumed</span>{' '}
-                  <strong>{assumption.kind}</strong> — {assumption.detail}
-                </p>
-                {assumptionValuesLine(assumption)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {demand.notes.length > 0 ? (
-        <div className="note" role="status">
-          <p>
-            <strong>Notes from the upload</strong>
-          </p>
-          <ul>
-            {demand.notes.map((note, index) => (
-              <li key={`${index}:${note}`}>{note}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
     </section>
   )
 }

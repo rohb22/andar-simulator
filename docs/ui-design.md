@@ -35,8 +35,10 @@ screens and components must follow it, not invent a parallel style.
   go", `CLEAR` → "Stop everyone and clear the intersection", "Repeat from
   step 1 until <end time>".
 - Every result block carries **"simulated estimates — validate in the
-  field"**; assumptions are badges prefixed **ASSUMED**; demo data says
-  **READ-ONLY**; validation shows its status *and level*.
+  field"**; demo data says **READ-ONLY**; validation shows its status *and
+  level*. Inferred demand is handled server-side and is **not** shown as an
+  assumptions block in operator screens (the old block was clutter). The
+  Counts step keeps only the file's unit choice (vehicles per bin / per hour).
 - The backend's `plan.text` is rendered **byte-exact** — never reworded in the
   browser.
 - Disabled controls in demo mode carry `READ_ONLY_TOOLTIP`; amber notices use

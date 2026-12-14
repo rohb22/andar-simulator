@@ -1,22 +1,12 @@
 /**
  * The Demand tab (Task 4.5): download a template, upload a counts CSV, and
- * read back exactly what the backend understood.
+ * see which periods are ready.
  *
- * Two rules drive this page (AGENTS.md §7, docs/api.md):
- *
- * 1. A rejected CSV is fixed in 30 seconds: every `CsvError` row is rendered
- *    VERBATIM in a red table, the hint says nothing was overwritten, and — when
- *    the rejection is about approach labels — the mapping form is opened with
- *    the CSV labels already listed.
- * 2. Nothing inferred is hidden: every `demand.assumptions` entry is shown
- *    prefixed "assumed" with the backend's own `detail`, `no_data` periods say
- *    in words that the optimizer will not invent demand, and the editable
- *    assumptions (turn split, counts unit, PH mix) resubmit the SAME file with
- *    the changed form fields.
- *
- * No number here is recomputed: the summary is rendered as the API sent it.
- * The only local arithmetic is the turn-split percent normalisation, which is
- * what the user is editing, and it is sent as fractions.
+ * A rejected CSV is fixed in 30 seconds: every `CsvError` row is rendered
+ * VERBATIM in a red table, the hint says nothing was overwritten, and — when
+ * the rejection is about approach labels — the mapping form is opened with the
+ * CSV labels already listed. The operator UI does not show a separate
+ * assumptions block; inferred demand is handled server-side.
  */
 
 import {
@@ -29,8 +19,6 @@ import {
 import { ApiError, demandFormData, uploadDemand } from '../api/client'
 import { CSV_TEMPLATES, downloadTemplate } from '../api/templates'
 import type {
-  Assumption,
-  AssumptionValue,
   CsvError,
   DemandSummary,
   DemandUploadOptions,
@@ -38,19 +26,11 @@ import type {
 import ErrorNote from '../components/ErrorNote'
 import {
   APPROACH_TARGETS,
-  assumptionValueText,
-  splitFromValues,
   coveredLabel,
   csvApproachLabels,
   formatChip,
   formatLabel,
   mentionsApproachLabels,
-  normalizeTurnSplit,
-  notesLines,
-  turnSplitWeights,
-  TURN_KEYS,
-  type TurnKey,
-  type TurnSplit,
 } from '../lib/demandView'
 
 interface DemandPageProps {
@@ -58,13 +38,6 @@ interface DemandPageProps {
 }
 
 type CountsUnit = 'vehicles' | 'vph'
-
-/** `values` of one assumption as one readable line — raw, never converted. */
-function assumptionValues(values: Record<string, AssumptionValue>): string {
-  return Object.entries(values)
-    .map(([key, value]) => `${key}=${assumptionValueText(value)}`)
-    .join(' · ')
-}
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError) {
@@ -74,8 +47,8 @@ function errorText(error: unknown): string {
 }
 
 export default function DemandPage({ projectId }: DemandPageProps) {
-  // The file stays on this device until the upload; every resubmit (mapping,
-  // turn split, unit, PH mix) re-sends exactly this same File.
+  // The file stays on this device until the upload; a mapping resubmit sends
+  // exactly this same File.
   const [file, setFile] = useState<File | null>(null)
   const [labels, setLabels] = useState<string[]>([])
   const [mapping, setMapping] = useState<Record<string, string>>({})
@@ -86,34 +59,11 @@ export default function DemandPage({ projectId }: DemandPageProps) {
   const [csvErrors, setCsvErrors] = useState<CsvError[]>([])
   const [error, setError] = useState<unknown>(null)
 
-  // Editable-assumption state, seeded from the accepted summary.
-  const [turnSplit, setTurnSplit] = useState<TurnSplit>({
-    T: 70,
-    R: 15,
-    L: 15,
-  })
+  // The file's own unit. This is about the CSV, not an assumption panel.
   const [countsUnit, setCountsUnit] = useState<CountsUnit>('vehicles')
-  const [assumePhMix, setAssumePhMix] = useState(false)
 
   // Only the latest pick may set the label list (text() is asynchronous).
   const pickToken = useRef(0)
-
-  // A new accepted summary re-seeds the controls with what the backend used.
-  // Done here (not in an effect) so the values arrive with the same render.
-  function seedControls(result: DemandSummary) {
-    const split = result.assumptions.find(
-      (assumption) => assumption.kind === 'turn_split',
-    )
-    const unit = result.assumptions.find(
-      (assumption) => assumption.kind === 'counts_unit',
-    )
-    const mix = result.assumptions.find(
-      (assumption) => assumption.kind === 'class_mix',
-    )
-    setTurnSplit(splitFromValues(split?.values ?? null))
-    setCountsUnit(unit?.values?.unit === 'vph' ? 'vph' : 'vehicles')
-    setAssumePhMix(mix !== undefined)
-  }
 
   function pickFile(event: ChangeEvent<HTMLInputElement>) {
     const picked = event.target.files?.[0] ?? null
@@ -157,15 +107,10 @@ export default function DemandPage({ projectId }: DemandPageProps) {
   }
 
   function currentOptions(): DemandUploadOptions {
-    const options: DemandUploadOptions = {}
+    const options: DemandUploadOptions = { counts_unit: countsUnit }
     const approachMap = chosenMapping()
     if (Object.keys(approachMap).length > 0) {
       options.approach_map = approachMap
-    }
-    if (summary !== null && summary.format !== 'full') {
-      options.turn_split = turnSplitWeights(turnSplit)
-      options.assume_ph_mix = assumePhMix
-      options.counts_unit = countsUnit
     }
     return options
   }
@@ -182,7 +127,6 @@ export default function DemandPage({ projectId }: DemandPageProps) {
         demandFormData(sentFile, options),
       )
       setSummary(result)
-      seedControls(result)
       setMappingOpen(false)
     } catch (cause) {
       if (cause instanceof ApiError && cause.csvErrors.length > 0) {
@@ -202,33 +146,15 @@ export default function DemandPage({ projectId }: DemandPageProps) {
     void submit(file, currentOptions())
   }
 
-  function resubmit() {
-    if (file === null || busy) return
-    void submit(file, currentOptions())
-  }
-
   function resubmitMapping(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (file === null || busy) return
     void submit(file, { ...currentOptions(), approach_map: chosenMapping() })
   }
 
-  function changeSplit(key: TurnKey, raw: string) {
-    const number = raw.trim() === '' ? 0 : Number(raw)
-    const next: TurnSplit = {
-      ...turnSplit,
-      [key]: Number.isFinite(number) ? number : 0,
-    }
-    setTurnSplit(normalizeTurnSplit(next.T, next.R, next.L, key))
-  }
-
-  const noteLines = summary === null ? [] : notesLines(summary.notes)
   const chosenCount = Object.values(chosenMapping()).filter(
     (target) => target !== '',
   ).length
-  const splitSum = turnSplit.T + turnSplit.R + turnSplit.L
-  const editable =
-    summary !== null && summary.format !== 'full' ? summary : null
 
   return (
     <section className="card tab-panel" role="tabpanel" aria-label="Demand">
@@ -280,6 +206,19 @@ export default function DemandPage({ projectId }: DemandPageProps) {
             CSV files only. Your existing counts stay unchanged if the new file
             has an error.
           </p>
+        </div>
+        <div className="field">
+          <label htmlFor="counts-unit">The counts in this file are</label>
+          <select
+            id="counts-unit"
+            value={countsUnit}
+            onChange={(event) =>
+              setCountsUnit(event.target.value as CountsUnit)
+            }
+          >
+            <option value="vehicles">vehicles per time bin</option>
+            <option value="vph">vehicles per hour (converted)</option>
+          </select>
         </div>
         <div className="submit-row">
           <button type="submit" disabled={file === null || busy}>
@@ -409,14 +348,6 @@ export default function DemandPage({ projectId }: DemandPageProps) {
         <>
           <section className="demand-section" aria-label="Stored demand">
             <h3>Counts ready for analysis</h3>
-            <p className="muted">
-              {(summary.intersection_id ?? 'no intersection id') +
-                ' · classes present: '}
-              {summary.classes_present.length === 0
-                ? '(none reported)'
-                : summary.classes_present.join(', ')}
-            </p>
-
             <table className="period-table">
               <thead>
                 <tr>
@@ -451,186 +382,8 @@ export default function DemandPage({ projectId }: DemandPageProps) {
             </table>
           </section>
 
-          {summary.periods.some(
-            (period) => period.assumed_zero.length > 0,
-          ) ? (
-            <div className="note">
-              <p>
-                <strong>assumed</strong> — rows the upload left empty:
-              </p>
-              <ul>
-                {summary.periods.flatMap((period) =>
-                  period.assumed_zero.map((row) => (
-                    <li key={`${period.id}:${row}`}>
-                      <span className="assumed-tag">assumed</span>{' '}
-                      <code>
-                        {period.label}: {row}
-                      </code>
-                    </li>
-                  )),
-                )}
-              </ul>
-            </div>
-          ) : null}
-
-          {noteLines.length > 0 ? (
-            <div className="note" role="status">
-              <p>
-                <strong>Notes from the upload</strong>
-              </p>
-              <ul>
-                {noteLines.map((line, index) => (
-                  <li key={`${index}:${line}`}>{line}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          <section
-            className="demand-assumptions"
-            aria-label="Assumptions applied"
-          >
-            <h3>Assumptions applied</h3>
-            {summary.assumptions.length === 0 ? (
-              <p className="muted">
-                None — full-format data carries its own approach, turn, class
-                and counts.
-              </p>
-            ) : (
-              <>
-                <p className="muted">
-                  Every inferred dimension, exactly as the backend reported it.
-                </p>
-                <ul className="assumption-list">
-                  {summary.assumptions.map((assumption, index) => (
-                    <li
-                      key={`${index}:${assumption.kind}`}
-                      className="assumption-item"
-                    >
-                      <p>
-                        <span className="assumed-tag">assumed</span>{' '}
-                        <strong>{assumption.kind}</strong> —{' '}
-                        {assumption.detail}
-                      </p>
-                      {assumptionValuesLine(assumption)}
-                      <p className="muted">
-                        {assumption.editable
-                          ? 'editable below — changing it re-uploads this same file'
-                          : 'not editable: no uploaded data could correct it'}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-
-            {editable !== null ? (
-              <div className="demand-controls">
-                <h4>Change an assumption and re-upload the same file</h4>
-                <p className="muted">
-                  The stored demand is replaced only when the new upload is
-                  accepted; a rejection leaves it as it is.
-                </p>
-
-                <div className="editor-field">
-                  <span>Turn split (percent)</span>
-                  <div className="turn-split-row">
-                    {TURN_KEYS.map((key) => (
-                      <label key={key} htmlFor={`split-${key}`}>
-                        {key}
-                        <input
-                          id={`split-${key}`}
-                          type="number"
-                          min={0}
-                          max={100}
-                          step={1}
-                          value={turnSplit[key]}
-                          onChange={(event) =>
-                            changeSplit(key, event.target.value)
-                          }
-                        />
-                        %
-                      </label>
-                    ))}
-                  </div>
-                  <p className="muted">
-                    computed split: T {turnSplit.T}% · R {turnSplit.R}% · L{' '}
-                    {turnSplit.L}% (sum {splitSum}%) — the edited turn keeps its
-                    value, the other two rebalance.
-                  </p>
-                  <p className="muted">
-                    sent as <code>{JSON.stringify(turnSplitWeights(turnSplit))}</code>
-                  </p>
-                </div>
-
-                <label className="checkbox-row" htmlFor="assume-ph-mix">
-                  <input
-                    id="assume-ph-mix"
-                    type="checkbox"
-                    checked={assumePhMix}
-                    onChange={(event) => setAssumePhMix(event.target.checked)}
-                  />
-                  <span>
-                    Split the counts into an assumed PH vehicle mix —{' '}
-                    <strong>GUESS — pending citation</strong>. Off simulates
-                    every counted vehicle as a <code>car</code>.
-                  </span>
-                </label>
-
-                <div className="editor-field">
-                  <label htmlFor="counts-unit">Counts unit</label>
-                  <select
-                    id="counts-unit"
-                    value={countsUnit}
-                    onChange={(event) =>
-                      setCountsUnit(event.target.value as CountsUnit)
-                    }
-                  >
-                    <option value="vehicles">vehicles per time bin</option>
-                    <option value="vph">vehicles per hour (converted)</option>
-                  </select>
-                </div>
-
-                <div className="submit-row">
-                  <button
-                    type="button"
-                    onClick={resubmit}
-                    disabled={busy || file === null}
-                  >
-                    {busy ? (
-                      <>
-                        <span className="spinner" aria-hidden="true" />
-                        Re-uploading…
-                      </>
-                    ) : (
-                      'Re-upload with these assumptions'
-                    )}
-                  </button>
-                  <span className="muted">
-                    {file === null
-                      ? 'pick the CSV again to re-upload'
-                      : `same file: ${file.name}`}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <p className="muted">
-                Full-format data has no editable assumptions.
-              </p>
-            )}
-          </section>
         </>
       ) : null}
     </section>
-  )
-}
-
-/** The `values` line of one assumption, or nothing when it carries none. */
-function assumptionValuesLine(assumption: Assumption) {
-  if (assumption.values === null) return null
-  return (
-    <p className="muted">
-      values used: <code>{assumptionValues(assumption.values)}</code>
-    </p>
   )
 }

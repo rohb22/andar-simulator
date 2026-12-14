@@ -138,11 +138,6 @@ export default function HelpPage() {
           On the GEH scale, most comparisons below 5 mean the simulation is
           close to what you counted.
         </p>
-        <p>
-          Values marked <strong>assumed</strong> are estimates the tool filled
-          in because the upload did not include that detail. Editable ones can
-          be changed in the Counts step.
-        </p>
       </section>
 
       <section className="card help-section">

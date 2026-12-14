@@ -146,16 +146,6 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
             <strong>{validated ? 'Passed' : 'Needs review'}</strong>
           </div>
         </div>
-        <p>
-          Demand source: <strong>{plan.demand_basis}</strong>
-        </p>
-        {plan.assumptions.length > 0 ? (
-          <ul>
-            {plan.assumptions.map((assumption, index) => (
-              <li key={`${assumption.kind}:${index}`}>{assumption.detail}</li>
-            ))}
-          </ul>
-        ) : null}
       </details>
     </article>
   )
