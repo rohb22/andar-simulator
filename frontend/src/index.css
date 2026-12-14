@@ -2266,6 +2266,92 @@ body {
   gap: 8px;
 }
 
+/* --- Plain field plan ------------------------------------------------------ */
+
+/* Screen readers see the print title and note; they only appear on paper. */
+.plan-print-header,
+.plan-print-footer {
+  display: none;
+}
+
+.plan-delay {
+  margin: 0 0 16px;
+  color: #334155;
+}
+
+.plan-delay strong {
+  color: #172033;
+}
+
+.plan-no-rotation {
+  margin: 0;
+  padding: 18px;
+  border: 1px solid #e5c9a8;
+  border-radius: 12px;
+  background: #fffaf0;
+  color: #5b4521;
+}
+
+.rotation-table-wrap {
+  overflow-x: auto;
+}
+
+.rotation-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+.rotation-table th {
+  padding: 8px 10px;
+  border-bottom: 2px solid #d9e1ec;
+  color: #617087;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.rotation-table td {
+  padding: 12px 10px;
+  border-bottom: 1px solid #e5eaf1;
+  vertical-align: top;
+}
+
+.rotation-step-number {
+  width: 44px;
+  color: #2563eb;
+  font-weight: 800;
+}
+
+.rotation-detail {
+  display: block;
+  margin-top: 2px;
+  color: #617087;
+  font-size: 0.86rem;
+}
+
+.rotation-hold,
+.rotation-clock {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rotation-hold {
+  font-weight: 700;
+}
+
+.rotation-clear td {
+  background: #fffaf0;
+  color: #6d5224;
+}
+
+.rotation-repeat-line {
+  margin: 14px 0 0;
+  color: #1e3a8a;
+  font-weight: 700;
+}
+
 .plan-why {
   margin: -8px 0 18px;
   color: #3d4b60;

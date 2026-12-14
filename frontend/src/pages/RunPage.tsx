@@ -23,14 +23,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 
-import {
-  ApiError,
-  getDemand,
-  getJob,
-  getPhases,
-  optimize,
-} from '../api/client'
-import type { BaselineMode, DemandSummary, Job } from '../api/types'
+import { ApiError, getDemand, getJob, optimize } from '../api/client'
+import type { DemandSummary, Job } from '../api/types'
 import ErrorNote from '../components/ErrorNote'
 import ResultsView from '../components/ResultsView'
 import {
@@ -41,13 +35,9 @@ import {
   storeActiveJobId,
 } from '../lib/jobPoll'
 import {
-  BASELINE_OPTIONS,
-  CLEARANCE_PER_CHANGE_S,
   MAX_CYCLE_S,
   MIN_HOLD_RANGE_S,
-  enteredCycleSeconds,
   optimizeRequest,
-  parseBaselineInput,
   parseCycleInput,
   parseMinHoldInput,
   periodOptions,
@@ -65,12 +55,6 @@ export default function RunPage({ projectId }: RunPageProps) {
   const [cycleText, setCycleText] = useState('')
   const [minHoldText, setMinHoldText] = useState(String(MIN_HOLD_RANGE_S.default))
 
-  // "Current arrangement": what the recommended plan is compared with. The
-  // default is the backend default (unregulated), so nothing is sent for it.
-  const [baselineMode, setBaselineMode] = useState<BaselineMode>('unregulated')
-  const [baselineGreens, setBaselineGreens] = useState<string[]>([])
-  const [phaseNames, setPhaseNames] = useState<string[]>([])
-
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<unknown>(null)
   const [job, setJob] = useState<Job | null>(null)
@@ -86,9 +70,6 @@ export default function RunPage({ projectId }: RunPageProps) {
     setDemandError(null)
     setCycleText('')
     setMinHoldText(String(MIN_HOLD_RANGE_S.default))
-    setBaselineMode('unregulated')
-    setBaselineGreens([])
-    setPhaseNames([])
     setJob(null)
     setStartError(null)
     setPollError(null)
@@ -103,20 +84,6 @@ export default function RunPage({ projectId }: RunPageProps) {
         if (cancelled) return
         setDemandLoaded(true)
         setDemandError(cause)
-      })
-
-    // The derived phase plan names the green inputs of "Enter current timing…".
-    // A failure leaves the list empty: that mode then says it has nothing to
-    // enter timing for, instead of guessing phase names.
-    getPhases(projectId)
-      .then((body) => {
-        if (cancelled) return
-        const names = body.phases.map((phase) => phase.name)
-        setPhaseNames(names)
-        setBaselineGreens(Array(names.length).fill(''))
-      })
-      .catch(() => {
-        if (!cancelled) setPhaseNames([])
       })
 
     return () => {
@@ -197,11 +164,6 @@ export default function RunPage({ projectId }: RunPageProps) {
   )
   const cycle = parseCycleInput(cycleText)
   const minHold = parseMinHoldInput(minHoldText)
-  const baselineInput = parseBaselineInput(
-    { mode: baselineMode, greens: baselineGreens },
-    phaseNames.length,
-  )
-  const enteredCycle = enteredCycleSeconds(baselineGreens)
   const running = job !== null && (job.status === 'queued' || job.status === 'running')
   const busy = starting || running
 
@@ -210,11 +172,7 @@ export default function RunPage({ projectId }: RunPageProps) {
 
   async function start() {
     if (runnablePeriods.length === 0 || busy) return
-    if (
-      cycle.error !== null ||
-      minHold.error !== null ||
-      baselineInput.error !== null
-    ) {
+    if (cycle.error !== null || minHold.error !== null) {
       return
     }
 
@@ -226,7 +184,7 @@ export default function RunPage({ projectId }: RunPageProps) {
     try {
       const created = await optimize(
         projectId,
-        optimizeRequest(runnablePeriods, cycle, minHold, baselineInput.request),
+        optimizeRequest(runnablePeriods, cycle, minHold),
       )
       storeActiveJobId(projectId, created.id)
       setJob(created)
@@ -315,92 +273,6 @@ export default function RunPage({ projectId }: RunPageProps) {
             <details className="inline-details">
               <summary>Advanced timing option</summary>
 
-              <fieldset className="baseline-choice">
-                <legend>Current arrangement</legend>
-                <p className="muted">
-                  This is what the new plan is compared with.
-                </p>
-                {BASELINE_OPTIONS.map((option) => (
-                  <label key={option.value} className="baseline-option">
-                    <input
-                      type="radio"
-                      name="run-baseline"
-                      value={option.value}
-                      checked={baselineMode === option.value}
-                      disabled={busy}
-                      onChange={() => {
-                        setBaselineMode(option.value)
-                        if (
-                          option.value === 'entered' &&
-                          baselineGreens.length !== phaseNames.length
-                        ) {
-                          setBaselineGreens(Array(phaseNames.length).fill(''))
-                        }
-                      }}
-                    />
-                    <span>{option.label}</span>
-                  </label>
-                ))}
-
-                {baselineMode === 'entered' ? (
-                  <div className="baseline-greens">
-                    {phaseNames.length === 0 ? (
-                      <p className="muted">
-                        The phase plan has not loaded, so there is no phase to
-                        enter timing for yet.
-                      </p>
-                    ) : (
-                      <>
-                        {phaseNames.map((name, index) => (
-                          <div
-                            className="editor-field cycle-field"
-                            key={`${index}:${name}`}
-                          >
-                            <label htmlFor={`run-baseline-green-${index}`}>
-                              {name} green (seconds)
-                            </label>
-                            <input
-                              id={`run-baseline-green-${index}`}
-                              type="number"
-                              min={1}
-                              max={120}
-                              step={1}
-                              inputMode="numeric"
-                              placeholder="Current green"
-                              value={baselineGreens[index] ?? ''}
-                              disabled={busy}
-                              onChange={(event) => {
-                                const value = event.target.value
-                                setBaselineGreens((current) => {
-                                  const next = phaseNames.map(
-                                    (_, position) => current[position] ?? '',
-                                  )
-                                  next[index] = value
-                                  return next
-                                })
-                              }}
-                            />
-                          </div>
-                        ))}
-                        <p className="muted">
-                          Cycle at these timings:{' '}
-                          {enteredCycle === null
-                            ? '—'
-                            : `${enteredCycle} seconds`}{' '}
-                          (greens + {CLEARANCE_PER_CHANGE_S} seconds clearance
-                          per change).
-                        </p>
-                      </>
-                    )}
-                    {baselineInput.error !== null ? (
-                      <p className="warning" role="alert">
-                        {baselineInput.error}
-                      </p>
-                    ) : null}
-                  </div>
-                ) : null}
-              </fieldset>
-
               <div className="editor-field cycle-field">
                 <label htmlFor="run-min-hold">Minimum hold (seconds)</label>
                 <input
@@ -474,8 +346,7 @@ export default function RunPage({ projectId }: RunPageProps) {
                   runnablePeriods.length === 0 ||
                   busy ||
                   cycle.error !== null ||
-                  minHold.error !== null ||
-                  baselineInput.error !== null
+                  minHold.error !== null
                 }
               >
                 {starting ? (

@@ -160,13 +160,12 @@ class Recommendation(BaseModel):
     text: str
     # apply_rotation: "Use this rotation. Expected average delay: 38 -> 24
     #   seconds (simulated)."
-    # keep_current: "Not recommended here — the current control performs better
-    #   at these volumes. Keep the current arrangement."
+    # keep_current: "This rotation is slower than no control at these volumes."
     #   (the proposed rotation is still reported underneath with its numbers)
     # not_feasible: "This junction cannot be run one direction at a time at
     #   these volumes: total Y = 1.34 (Surasak Road 0.81, Sathon Road 0.53).
-    #   Options: add a lane on Surasak Road, divert some traffic, or keep the
-    #   current control." (carried on a skipped period; no plan exists)
+    #   Options: add a lane on Surasak Road or divert some traffic."
+    #   (carried on a skipped period; no plan exists)
 
 class PlanOutput(BaseModel):
     period_id: str; period_label: str; window: str
@@ -453,9 +452,8 @@ count inside the requested cycle (or `MAX_CYCLE_S`) is refused with a plain
 `400 VALIDATION` message ("minimum hold X s does not fit K phases within a Y s
 cycle — lower the hold or raise the cycle"). Never silently clamped.
 
-`baseline` is the explicit comparison ("Compared with: …"), so a verdict can
-never say "the current control performs better" without naming what "current"
-was. Modes:
+`baseline` is the comparison recorded for diagnostics. Operator screens do not
+show it; the plan output is the best rotation the tool can produce. Modes:
 - `"unregulated"` (default, whatever the map says the junction is): no active
   control. A `traffic_light` junction is rebuilt as `priority` for this run.
 - `"imported"`: the net exactly as imported (an existing signal keeps its own

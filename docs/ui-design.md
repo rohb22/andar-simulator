@@ -59,18 +59,21 @@ phase. The rotation must become:
 `runView.ts` has the other `.street` usage (line ~326) — update it the same
 way. Do not reintroduce a two-street abstraction in the UI.
 
-## Verdict-first recommendations
+## Plan output: one plain rotation per period
 
-Every period result and plan card opens with a verdict banner **above** the
-tables: green `.verdict-apply` ("Recommended"), amber `.verdict-keep` ("Not
-recommended") or red `.verdict-not-feasible` ("Cannot run one direction at a
-time"). The sentence inside is the backend's `recommendation.text`, rendered
-verbatim — never reworded in the browser.
+The operator screens output the best rotation the tool can produce for each
+period. They do **not** show verdict banners, “Not recommended”, “Compared
+with”, “Why”, “current control”, or “keep the current arrangement” copy.
 
-A `keep_current` rotation is still shown, under an amber `.rotation-warning`
-band, because the numbers stay useful; a `not_feasible` period shows the
-explanation and no rotation at all (there is none). A stored result that
-predates `recommendation` shows no banner rather than a guessed one.
+A feasible period (including a backend `keep_current` result) shows the
+rotation, its expected average delay, the period window, the cycle, and the
+clock interval of each move. A `not_feasible` period shows only a short
+sentence that no rotation can serve the demand; no table is invented.
+
+The plan is a field document: period heading, rotation table, clock times,
+repeat line, and one simulated-estimate note. Print it through the browser’s
+own dialog; `print.css` produces a plain black-and-white sheet with one period
+per page.
 
 ## Operator timing clamps (advanced timing option)
 
@@ -85,31 +88,21 @@ this order and wording:
 Never clamp a form value in the browser: an out-of-range hold or cycle is
 refused with the backend's plain message.
 
-Next to a plan's cycle, a small badge names the bound that shaped it:
-**"Optimal for these counts"**, **"Minimum hold 20 s applied"**,
-**"Fixed cycle 180 s"** or **"Maximum cycle 240 s applied"** (use a quiet
-`.badge muted` for the first, `.badge warning` for a clamp). Directly under it,
-render the backend's own `Why:` sentence byte-exact — it is already product
-copy, so do not reword or recompose it. A stored result that predates the
-`constraints` field shows no badge and no sentence rather than inventing one.
+The backend applies the minimum hold, maximum cycle and fixed cycle. The
+operator sheet does not print constraint badges or a `Why:` sentence: it shows
+only the resulting rotation and its expected delay. A stored result that
+predates `constraints` still renders its rotation normally.
 
-## Explicit comparison baseline (`Compared with: …`)
+## Comparison baseline (API/diagnostics only)
 
-At the top of **Step 3 → Advanced timing option**, a **Current arrangement**
-radio group says what the recommended plan is compared with:
+The backend still records what it compared against (`baseline` in the optimize
+request and result), because that is useful when auditing a run. The operator
+UI does **not** show a “Compared with” line or a **Current arrangement** radio.
+The tool outputs the best rotation it can; it does not ask the enforcer to
+choose an alternative control model.
 
-1. **Unregulated (default — no signal or officer)** — the default; the request
-   omits `baseline` and the server default applies.
-2. **As imported with the map** — sends `baseline: {mode: "imported"}`.
-3. **Enter current timing…** — sends `baseline: {mode: "entered", greens:
-   [...]}`; one numeric green per derived phase name (`GET /phases`, in plan
-   order), plus the computed cycle ("greens + 4 seconds clearance per change").
-   Never pad, clamp, or guess a green.
-
-Results and plan cards show **`Compared with: <description>`** above the verdict
-banner, built from the result's `baseline.description` (backend product copy,
-verbatim). The plan `text` already carries the same line after `Expected:` — do
-not duplicate or rewrite it. A stored result without `baseline` shows no line.
+The request omits `baseline` by default, so the server applies its unregulated
+comparison for diagnostics. Stored results without `baseline` render normally.
 
 ## Step 1 map: only the intersection you defined
 

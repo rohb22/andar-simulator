@@ -383,7 +383,7 @@ def test_not_feasible_verdict_names_each_arms_flow_ratio(tmp_path: Path) -> None
     for name in names:
         assert re.search(rf"{re.escape(name)} \d\.\d{{2}}(,|\))", text) is not None
     assert text.index("Surasak Road") < text.index("Sathon Road")
-    assert "Options: add a lane on Surasak Road, divert some traffic, or keep " in text
+    assert "Options: add a lane on Surasak Road or divert some traffic." in text
     # No plan is invented for demand the phase plan cannot serve.
     assert "plan" not in result
 

@@ -50,14 +50,13 @@ RECOMMENDATION_LINE = (
     "38 -> 24 seconds (simulated)."
 )
 KEEP_CURRENT_TEXT = (
-    "Not recommended here — the current control performs better at these "
-    "volumes. Keep the current arrangement."
+    "This rotation is slower than no control at these volumes."
 )
 NOT_FEASIBLE_TEXT = (
     "This junction cannot be run one direction at a time at these volumes: "
     "total Y = 1.68 (Surasak Road 0.42, Sathon Road 0.42, Silom Road 0.42, "
-    "Rama IV Road 0.42). Options: add a lane on Surasak Road, divert some "
-    "traffic, or keep the current control."
+    "Rama IV Road 0.42). Options: add a lane on Surasak Road or divert some "
+    "traffic."
 )
 
 # docs/api.md `PlanOutput`, field for field.
@@ -360,7 +359,7 @@ def test_not_feasible_verdict_lists_the_capacity_facts_and_options() -> None:
     assert recommendation["text"].index("Surasak Road") < recommendation[
         "text"
     ].index("Sathon Road")
-    assert "Options: add a lane on Surasak Road, divert some traffic, or keep " in (
+    assert "Options: add a lane on Surasak Road or divert some traffic." in (
         recommendation["text"]
     )
 

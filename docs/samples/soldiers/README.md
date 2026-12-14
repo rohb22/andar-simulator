@@ -85,20 +85,20 @@ Hard-refresh the frontend.
 3. Run the analysis once and confirm the result uses the turn-level counts for all four periods.
 4. Upload `soldiers_counts_full_am_classes.csv`, confirm AM = 1,380, and run the analysis. Only AM has data, so the other periods appear as not analyzed; the AM result uses the four vehicle classes.
 
-### 4. Verdict cases
+### 4. Light and heavy traffic
 
-1. Upload `soldiers_counts_light_am.csv` and run the analysis. Record the AM verdict. Expected: **not recommended / keep current**.
-2. Upload `soldiers_counts_heavy_am.csv` and run the analysis. Confirm the **red not-feasible** AM result. The sentence must name the overloaded streets and offer options.
+1. Upload `soldiers_counts_light_am.csv` and run the analysis. The AM plan still shows a rotation; there must be no “Not recommended” or “current control” wording.
+2. Upload `soldiers_counts_heavy_am.csv` and run the analysis. AM must show **No rotation can be produced for this period** and no rotation table.
 3. Upload `soldiers_counts_simple_all_periods.csv` again before finishing, so the project is left in the normal state.
 
-### 5. Baseline modes
+### 5. Plan output and printing
 
-With the simple all-period file loaded:
+With the simple all-period file loaded, run the analysis and open **Step 4**:
 
-1. Run the analysis with **Unregulated (default)**. Expect `Compared with: unregulated junction (no signal or officer)`.
-2. Run it again with **As imported with the map**. On this project expect `Compared with: junction as imported with the map (no signal or officer)`.
-3. Run it with **Enter current timing…** and enter one green per phase. Confirm the cycle shown and the `Compared with: your entered current plan …` line.
-4. Confirm the printed plan carries the same `Compared with:` line.
+1. All analyzed periods appear, each with its own rotation.
+2. There is no “Not recommended”, “Compared with”, “Why”, “Optimal for these counts”, or “current control” text.
+3. Click **Print or save as PDF**.
+4. Check the print preview: title and intersection name, one period per page, a plain table with step / action / hold / clock, and the repeat line.
 
 ### 6. Counts unit
 

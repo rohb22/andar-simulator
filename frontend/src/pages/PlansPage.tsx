@@ -25,9 +25,14 @@ import '../print.css'
 
 interface PlansPageProps {
   projectId: string
+  /** Printed on the formal document; the page never guesses it. */
+  projectName?: string | null
 }
 
-export default function PlansPage({ projectId }: PlansPageProps) {
+export default function PlansPage({
+  projectId,
+  projectName = null,
+}: PlansPageProps) {
   const [response, setResponse] = useState<PlansResponse | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -72,12 +77,20 @@ export default function PlansPage({ projectId }: PlansPageProps) {
       role="tabpanel"
       aria-label="Plans"
     >
+      <header className="plan-print-header">
+        <h1>Traffic control plan</h1>
+        <p>{projectName ?? 'Intersection'}</p>
+      </header>
+      <footer className="plan-print-footer">
+        Simulated estimates — validate on site before field use.
+      </footer>
+
       <div className="page-heading">
         <div>
           <span className="eyebrow">Step 4 of 4</span>
-          <h2>Recommended traffic plan</h2>
+          <h2>Traffic plan by period</h2>
           <p className="section-intro">
-            Use these instructions as a practical starting point, then validate them on site.
+            Print or save this page as the field plan.
           </p>
         </div>
         {cards.length > 0 ? (
@@ -104,8 +117,8 @@ export default function PlansPage({ projectId }: PlansPageProps) {
             <code>&ldquo;{(error as ApiError).message}&rdquo;</code>
           </p>
           <p>
-            Go to <strong>Run analysis</strong>, choose a period, and select
-            <strong> Find a better plan</strong>. Your plan will appear here.
+            Go to <strong>Run analysis</strong> and run the analysis. The plan
+            for every period will appear here.
           </p>
         </div>
       ) : null}
@@ -116,8 +129,8 @@ export default function PlansPage({ projectId }: PlansPageProps) {
 
       {response !== null && cards.length === 0 ? (
         <p className="note" role="status">
-          The latest optimization run produced no plans — every requested period
-          had no complete data. See the <strong>Run &amp; results</strong> tab.
+          The latest analysis produced no plans — every requested period had no
+          complete counts. See the <strong>Run &amp; results</strong> tab.
         </p>
       ) : null}
 

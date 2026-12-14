@@ -33,12 +33,6 @@ import type {
   SimulateResult,
 } from '../api/types'
 import {
-  comparedWithText,
-  planWhyText,
-  timingBadge,
-  verdictBanner,
-} from '../lib/plansView'
-import {
   barData,
   candidateRows,
   cycleLine,
@@ -292,12 +286,6 @@ function PeriodResult({ period }: { period: PlanOutput }) {
   const anySpread = bars.some(
     (bar) => bar.before_range !== null || bar.after_range !== null,
   )
-  const improved = period.after.score < period.before.score
-  const badge = timingBadge(period.constraints)
-  const why = planWhyText(period.text)
-  const verdict = verdictBanner(period.recommendation)
-  const compared = comparedWithText(period.baseline)
-
   return (
     <article className="card result-period" aria-label={period.period_label}>
       <div className="page-heading">
@@ -305,21 +293,7 @@ function PeriodResult({ period }: { period: PlanOutput }) {
           <span className="plan-time">{period.window}</span>
           <h3>{period.period_label}</h3>
         </div>
-        <span className={improved ? 'decision-pill ready' : 'decision-pill hold'}>
-          {improved ? 'Improved' : 'Current setup is better'}
-        </span>
       </div>
-
-      {compared === null ? null : (
-        <p className="compared-with">{compared}</p>
-      )}
-
-      {verdict === null ? null : (
-        <div className={verdict.className} role="status">
-          <strong>{verdict.label}</strong>
-          <p>{verdict.text}</p>
-        </div>
-      )}
 
       <div className="result-summary-grid">
         <div>
@@ -340,11 +314,7 @@ function PeriodResult({ period }: { period: PlanOutput }) {
         <summary>View charts and technical details</summary>
         <p className="cycle-summary">
           <strong>{cycleLine(period.plan)}</strong>
-          {badge === null ? null : (
-            <span className={badge.className}>{badge.text}</span>
-          )}
         </p>
-        {why === null ? null : <p className="plan-why">{why}</p>}
         <section className="result-section" aria-label="Before and after">
           <div className="chart-grid">
             {bars.map((bar) => <MetricChart key={bar.key} bar={bar} />)}
@@ -374,26 +344,14 @@ function OptimizeResults({ result }: { result: OptimizeResult }) {
 
       {result.skipped_periods.length > 0 ? (
         <section className="result-section" aria-label="Skipped periods">
-          <h4>Skipped periods — never simulated with invented demand</h4>
+          <h4>Periods with no rotation</h4>
           <ul className="skipped-list">
-            {result.skipped_periods.map((skipped) => {
-              // An over-capacity period carries the same verdict the optimizer
-              // wrote, so it reads as an explanation rather than a bare skip.
-              const verdict = verdictBanner(skipped.recommendation)
-              return (
-                <li key={skipped.id}>
-                  <code>{skipped.id}</code>
-                  {verdict === null ? (
-                    <span> — {skipped.message}</span>
-                  ) : (
-                    <div className={verdict.className} role="status">
-                      <strong>{verdict.label}</strong>
-                      <p>{verdict.text}</p>
-                    </div>
-                  )}
-                </li>
-              )
-            })}
+            {result.skipped_periods.map((skipped) => (
+              <li key={skipped.id}>
+                <strong>{skipped.id}</strong>
+                <p>{skipped.message}</p>
+              </li>
+            ))}
           </ul>
         </section>
       ) : null}

@@ -108,30 +108,18 @@ export default function HelpPage() {
 
       <section className="card help-section">
         <h2>Reading the results</h2>
-        <ul>
-          <li>
-            <strong>Green — Recommended.</strong> The rotation is better than
-            the current control. The note says “Use this rotation.”
-          </li>
-          <li>
-            <strong>Amber — Not recommended.</strong> The rotation would be
-            worse at these volumes, so keep the current arrangement.
-          </li>
-          <li>
-            <strong>Red — Cannot run one direction at a time.</strong> The
-            junction is over capacity for this control rule, and the note names
-            the street that overloads.
-          </li>
-          <li>
-            <strong>No counts yet.</strong> Upload counts for that window
-            before expecting a plan.
-          </li>
-        </ul>
         <p>
-          Every result also says <strong>Compared with:</strong> — normally the
-          junction with no signal or officer, or the signal program that came
-          with the map, or the current timing you entered. That line tells you
-          what “current” meant for the verdict.
+          Each period gives one rotation. Follow the rows from top to bottom:
+          let the named street go, hold the others, then clear the intersection.
+          The sheet shows the seconds and the clock time for every move.
+        </p>
+        <p>
+          If a period shows <strong>No rotation can be produced</strong>, the
+          demand is above what one-direction-at-a-time control can serve.
+        </p>
+        <p>
+          <strong>No counts yet</strong> means that window was not counted.
+          Upload counts for it before expecting a plan.
         </p>
         <p>
           The match check compares the simulation with the counts you uploaded.

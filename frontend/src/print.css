@@ -5,15 +5,14 @@
  * `@media print`, so the screen never sees it. The export is the browser's own
  * print dialog ("Print / Save as PDF") — no PDF library (AGENTS.md §9).
  *
- * It hides the app chrome (nav, project tabs, footer banner, buttons, hints),
- * turns each period card into a clean bordered block that cannot split across
- * pages, and keeps the plan text monospaced. `white-space: pre-wrap` preserves
- * the backend's line breaks exactly; only an over-long line wraps visually.
+ * The printed result is a plain document: a title, the intersection name, one
+ * clean period table per page, and one short simulator note. App chrome,
+ * verdict banner, comparison line, controls and technical details are absent.
  */
 
 @media print {
   @page {
-    margin: 12mm;
+    margin: 15mm;
   }
 
   html,
@@ -28,13 +27,16 @@
     padding: 0;
   }
 
-  /* App chrome: nav, tabs, footer banner, buttons, back links, hints. */
+  /* App chrome and screen-only controls. */
   .app-nav,
   .tab-bar,
   .app-footer,
   .print-button,
   .link-button,
-  .plans-hint {
+  .back-link,
+  .page-heading,
+  .simulation-note,
+  .screen-only {
     display: none !important;
   }
 
@@ -44,88 +46,146 @@
     margin: 0;
   }
 
-  /* The simulated-estimate note stays: AGENTS.md §9 labeling survives print. */
-  .plans-page .simulated-banner {
-    border: 1px solid #444;
-    color: #000;
-    background: #fff;
-    font-size: 10pt;
-    margin: 0 0 6mm;
+  .plan-print-header {
+    display: block !important;
+    margin: 0 0 8mm;
+    padding-bottom: 4mm;
+    border-bottom: 2px solid #000;
   }
 
-  .plan-card {
-    border: 1px solid #444;
-    border-radius: 0;
-    padding: 6mm;
-    margin: 0 0 8mm;
-    break-inside: avoid;
-    page-break-inside: avoid;
+  .plan-print-header h1 {
+    margin: 0 0 2mm;
+    font-size: 20pt;
+    line-height: 1.15;
+  }
+
+  .plan-print-header p {
+    margin: 0;
+    font-size: 12pt;
+  }
+
+  .plan-print-footer {
+    display: block !important;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    border-top: 1px solid #777;
+    padding-top: 2mm;
+    color: #333;
+    font-size: 8.5pt;
+    text-align: center;
   }
 
   .operational-plan-card {
-    border: 1px solid #444;
-    padding: 6mm;
+    border: 1px solid #000;
+    border-radius: 0;
+    padding: 0 0 5mm;
     margin: 0 0 8mm;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
-  .plan-technical,
-  .plan-summary,
-  .simulation-note {
-    display: none !important;
+  .operational-plan-card + .operational-plan-card {
+    break-before: page;
+    page-break-before: always;
   }
 
-  .enforcer-step {
-    min-height: 0;
-    padding: 3mm;
-    border: 1px solid #777;
-    background: #fff;
+  .operational-plan-header {
+    margin: 0 0 4mm;
+    padding: 4mm 5mm;
+    border-bottom: 1px solid #000;
   }
 
-  .step-number {
+  .operational-plan-header h3 {
+    margin: 0;
+    font-size: 15pt;
+  }
+
+  .plan-time {
+    margin: 0;
     color: #000;
-    background: #fff;
-    border: 1px solid #333;
+    font-size: 10pt;
   }
 
-  .plan-card:last-child {
-    margin-bottom: 0;
+  .cycle-total {
+    padding: 0;
+    background: transparent;
+    color: #000;
+    font-size: 11pt;
   }
 
-  .plan-card h3,
-  .plan-meta,
-  .plan-details,
-  .plan-text {
-    color: #000 !important;
-    opacity: 1 !important;
-  }
-
-  .plan-meta {
-    font-size: 9pt;
-  }
-
-  .plan-text {
-    margin: 4mm 0;
+  .plan-delay,
+  .plan-no-rotation {
+    margin: 0 5mm 3mm;
     padding: 0;
     border: 0;
-    background: #fff;
-    font-family: ui-monospace, Consolas, 'Courier New', monospace;
+    background: transparent;
+    color: #000;
     font-size: 10.5pt;
-    line-height: 1.35;
-    white-space: pre-wrap;
+  }
+
+  .plan-delay strong {
+    color: #000;
+  }
+
+  .rotation-table-wrap {
+    margin: 0 5mm;
     overflow: visible;
   }
 
-  .plan-details {
-    font-size: 9pt;
-    border-top: 1px solid #999;
+  .rotation-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.5pt;
   }
 
-  .badge,
-  .assumed-tag {
+  .rotation-table th {
+    border: 1px solid #000;
+    background: #eee;
     color: #000;
-    border-color: #444;
-    background: #fff;
+    font-size: 8pt;
+    padding: 2mm;
+  }
+
+  .rotation-table td {
+    border: 1px solid #000;
+    padding: 2.5mm;
+    color: #000;
+    vertical-align: top;
+  }
+
+  .rotation-step-number,
+  .rotation-hold,
+  .rotation-clock {
+    color: #000;
+  }
+
+  .rotation-detail {
+    color: #333;
+    font-size: 8.5pt;
+  }
+
+  .rotation-clear td {
+    background: #f4f4f4;
+    color: #000;
+  }
+
+  .rotation-repeat-line {
+    margin: 3mm 5mm 0;
+    color: #000;
+    font-size: 10pt;
+  }
+
+  /* These never belong on the formal sheet. */
+  .plan-technical,
+  .plan-summary,
+  .verdict-banner,
+  .compared-with,
+  .plan-why,
+  .rotation-warning,
+  .plan-check,
+  .plan-no-rotation .muted {
+    display: none !important;
   }
 }

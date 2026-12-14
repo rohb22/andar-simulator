@@ -80,8 +80,48 @@ it('prints the clock interval of every MOVE row from the period start', () => {
   expect(html).toContain('07:00:17 → 07:00:33')
 })
 
-it('renders the backend recommendation sentence verbatim', () => {
+it('shows the expected delay and leaves verdict/baseline/why clutter off the sheet', () => {
   const html = renderToStaticMarkup(<OperationalPlanCard plan={PLAN} />)
 
-  expect(html).toContain(RECOMMENDATION_TEXT)
+  expect(html).toContain('Expected average delay')
+  expect(html).toContain('24 seconds')
+  expect(html).not.toContain(RECOMMENDATION_TEXT)
+  expect(html).not.toContain('Not recommended')
+  expect(html).not.toContain('Compared with')
+  expect(html).not.toContain('Why:')
+})
+
+it('shows no rotation table when no single-approach plan is feasible', () => {
+  const html = renderToStaticMarkup(
+    <OperationalPlanCard
+      plan={{
+        ...PLAN,
+        recommendation: {
+          kind: 'not_feasible',
+          text: 'This junction cannot be run one direction at a time.',
+        },
+      }}
+    />,
+  )
+
+  expect(html).toContain('No rotation can be produced for this period')
+  expect(html).not.toContain('rotation-table')
+})
+
+it('still prints a losing rotation: the plan is the tool output, not a comparison', () => {
+  const html = renderToStaticMarkup(
+    <OperationalPlanCard
+      plan={{
+        ...PLAN,
+        recommendation: {
+          kind: 'keep_current',
+          text: 'This rotation is slower than no control.',
+        },
+      }}
+    />,
+  )
+
+  expect(html).toContain('rotation-table')
+  expect(html).toContain('07:00:00 → 07:00:13')
+  expect(html).not.toContain('Not recommended')
 })

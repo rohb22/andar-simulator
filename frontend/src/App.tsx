@@ -167,7 +167,9 @@ function ProjectPage() {
       ) : null}
       {activeTab === 'demand' ? <DemandPage projectId={projectId} /> : null}
       {activeTab === 'run' ? <RunPage projectId={projectId} /> : null}
-      {activeTab === 'plans' ? <PlansPage projectId={projectId} /> : null}
+      {activeTab === 'plans' ? (
+        <PlansPage projectId={projectId} projectName={project?.name ?? null} />
+      ) : null}
     </section>
   )
 }

@@ -25,8 +25,7 @@ KEEP_CURRENT = "keep_current"
 NOT_FEASIBLE = "not_feasible"
 
 KEEP_CURRENT_TEXT = (
-    "Not recommended here — the current control performs better at these "
-    "volumes. Keep the current arrangement."
+    "This rotation is slower than no control at these volumes."
 )
 
 
@@ -53,8 +52,8 @@ def verdict_for_scores(before: dict, after: dict) -> dict:
             # A result without delay means still has a measured score; say only
             # what is true rather than inventing a delay number.
             text = (
-                "Use this rotation. It performs better than the current "
-                "control at these volumes (simulated)."
+                "Use this rotation. It performs better than no control at "
+                "these volumes (simulated)."
             )
         else:
             text = (
@@ -87,7 +86,7 @@ def verdict_not_feasible(names: list[str], ratios: list[float]) -> dict:
         "text": (
             "This junction cannot be run one direction at a time at these "
             f"volumes: total Y = {total:.2f} ({facts}). Options: add a lane on "
-            f"{busiest}, divert some traffic, or keep the current control."
+            f"{busiest} or divert some traffic."
         ),
     }
 
