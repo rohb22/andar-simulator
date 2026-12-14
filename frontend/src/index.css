@@ -2351,6 +2351,16 @@ body {
   font-weight: 700;
 }
 
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #e5eaf1;
+}
+
 .plan-why {
   margin: -8px 0 18px;
   color: #3d4b60;

@@ -107,6 +107,8 @@ export interface HealthResponse {
   status: string
   sumo_version: string
   cpu_workers: number
+  /** `field` is the small installed-app budget; `thorough` is development. */
+  profile: 'field' | 'thorough'
 }
 
 // --- Network edits (the closed set of 5, AGENTS.md §8) -----------------------
@@ -564,6 +566,12 @@ export interface PlanOutput {
   objective: string
   weights: Record<string, number>
   generated_at: IsoDateTime
+}
+
+export interface PlayResponse {
+  status: 'launched'
+  period_id: string
+  message: string
 }
 
 export interface PlansResponse {

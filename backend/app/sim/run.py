@@ -18,6 +18,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import config
 from app.sim.binaries import find_binary
 
 # stderr fragments SUMO uses for the two warnings AGENTS.md §13 says to check.
@@ -124,6 +125,8 @@ class SimRunner:
             str(paths["tripinfo"]),
             "--queue-output",
             str(paths["queue"]),
+            "--queue-output.period",
+            str(config.QUEUE_OUTPUT_PERIOD_S),
             "--vehroute-output",
             str(paths["vehroute"]),
             "--statistic-output",

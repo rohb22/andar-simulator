@@ -32,8 +32,9 @@ def test_health_returns_status_version_and_workers() -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"status", "sumo_version", "cpu_workers"}
+    assert set(body) == {"status", "sumo_version", "cpu_workers", "profile"}
     assert body["status"] == "ok"
+    assert body["profile"] in {"field", "thorough"}
     assert isinstance(body["sumo_version"], str)
     assert "SUMO" in body["sumo_version"]
 

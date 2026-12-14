@@ -21,6 +21,7 @@ import {
   getIntersection,
   getNetwork,
   getPlans,
+  playPeriod,
 } from '../api/client'
 import type {
   IntersectionDoc,
@@ -50,6 +51,16 @@ export default function PlansPage({
   // never blocks the plan tables.
   const [network, setNetwork] = useState<NetworkGeometry | null>(null)
   const [intersection, setIntersection] = useState<IntersectionDoc | null>(null)
+  const [playingPeriod, setPlayingPeriod] = useState<string | null>(null)
+  const [playError, setPlayError] = useState<unknown>(null)
+  const [playNote, setPlayNote] = useState<string | null>(null)
+
+  // Only the installed desktop app can open a SUMO window; the cloud build
+  // never shows this control.
+  const canPlay =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === '127.0.0.1' ||
+      window.location.hostname === 'localhost')
 
   useEffect(() => {
     if (projectId === '') return
@@ -95,6 +106,21 @@ export default function PlansPage({
     () => (response === null ? [] : planCards(response.plans)),
     [response],
   )
+
+  async function play(periodId: string) {
+    if (playingPeriod !== null) return
+    setPlayingPeriod(periodId)
+    setPlayError(null)
+    setPlayNote(null)
+    try {
+      const result = await playPeriod(projectId, periodId)
+      setPlayNote(result.message)
+    } catch (cause) {
+      setPlayError(cause)
+    } finally {
+      setPlayingPeriod(null)
+    }
+  }
 
   // docs/api.md: 404 until an optimization has run. That is a normal state of a
   // new project, not an error — say so and point at the Run tab.
@@ -165,8 +191,20 @@ export default function PlansPage({
         </p>
       ) : null}
 
+      <ErrorNote error={playError} title="Could not open the simulation" />
+      {playNote !== null ? (
+        <p className="note" role="status">
+          {playNote}
+        </p>
+      ) : null}
+
       {cards.map((plan) => (
-        <OperationalPlanCard key={plan.period_id} plan={plan} />
+        <OperationalPlanCard
+          key={plan.period_id}
+          plan={plan}
+          onPlay={canPlay ? () => void play(plan.period_id) : undefined}
+          playing={playingPeriod === plan.period_id}
+        />
       ))}
     </section>
   )

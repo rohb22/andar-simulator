@@ -138,6 +138,30 @@ Run the tests with:
 - [`docs/OPEN_QUESTIONS.md`](docs/OPEN_QUESTIONS.md) — decisions still waiting on a human.
 - [`docs/tasks/`](docs/tasks/) — phase-by-phase task list and execution rules.
 
+## Local desktop app (no hosting)
+
+The field build runs on one Windows device: the backend serves the built
+frontend and the API from the same `127.0.0.1` origin, so there is no cloud
+account, CORS or second server.
+
+```powershell
+# optional native window; without it the launcher opens the default browser
+.venv\Scripts\python.exe -m pip install -r backend\requirements-local.txt
+
+cd frontend
+npm run build:local          # builds with VITE_API_URL empty (same origin)
+cd ..
+.venv\Scripts\python.exe scripts\local_app.py
+```
+
+- Data lives in `%LOCALAPPDATA%\ANDAR\data`, not in the repo.
+- The default runtime profile is **field** (2 seeds, 15-minute eval, 12
+  candidates). Development/test uses `ANDAR_PROFILE=thorough`.
+- In the local app, each plan card has **Play simulation**, which opens
+  `sumo-gui` with the same flows and best plan used by the analysis.
+- The current source-run launcher is the packaging base; the installer bundles
+  Python, SUMO and the built frontend.
+
 ## Deployment
 
 Everything deploys **free** (AGENTS.md §11): a static frontend plus one Docker
@@ -225,7 +249,7 @@ docker run -d --name andar-backend --restart unless-stopped \
   andar-backend
 
 curl -s http://localhost:8000/health
-# {"status":"ok","sumo_version":"1.25.0","cpu_workers":3}
+# {"status":"ok","sumo_version":"1.25.0","cpu_workers":2,"profile":"field"}
 ```
 
 Open **TCP 8000** in both firewalls: the VCN **security list** (ingress rule,

@@ -29,6 +29,7 @@ import type {
   OptimizeResult,
   PhasePlanRequest,
   PhasesResponse,
+  PlayResponse,
   PlansResponse,
   ProjectListResponse,
   ProjectResponse,
@@ -207,14 +208,15 @@ export function apiErrorFromBody(body: unknown, status = 0): ApiError {
 // --- Transport ---------------------------------------------------------------
 
 function baseUrl(): string {
-  const base = typeof BASE === 'string' ? BASE.trim().replace(/\/+$/, '') : ''
-  if (base === '') {
+  if (typeof BASE !== 'string') {
     throw new Error(
       'VITE_API_URL is not set — copy frontend/.env.example to frontend/.env and ' +
         'point it at the backend (e.g. http://127.0.0.1:8000)',
     )
   }
-  return base
+  // An explicitly empty value means "same origin": the installed desktop app
+  // serves the built frontend and the API from one localhost process.
+  return BASE.trim().replace(/\/+$/, '')
 }
 
 async function readBody(response: Response): Promise<unknown> {
@@ -483,6 +485,20 @@ export function savePhases(
 /** GET /projects/{id}/plans — latest recommendation per period. */
 export function getPlans(projectId: string): Promise<PlansResponse> {
   return get<PlansResponse>(projectPath(projectId, '/plans'))
+}
+
+/**
+ * Local desktop only: open the stored period plan in the SUMO GUI. The cloud
+ * deployment never shows the button (no display on the server).
+ */
+export function playPeriod(
+  projectId: string,
+  periodId: string,
+): Promise<PlayResponse> {
+  return call<PlayResponse>(
+    projectPath(projectId, `/periods/${encodeURIComponent(periodId)}/play`),
+    { method: 'POST' },
+  )
 }
 
 /** Narrow a job/result payload: optimize results carry `periods`, simulate one. */

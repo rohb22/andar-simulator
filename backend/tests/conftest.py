@@ -1,5 +1,12 @@
 """Pytest bootstrap: make the ``app`` package importable from any working directory."""
 
+import os
+
+# Tests exercise the original, thorough simulation budget. The installed field
+# app defaults to the smaller budget; keeping tests on thorough preserves the
+# hand-computed expectations and separately checks the field profile values.
+os.environ.setdefault("ANDAR_PROFILE", "thorough")
+
 import math
 import shutil
 import sys

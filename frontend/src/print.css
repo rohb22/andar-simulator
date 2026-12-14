@@ -264,6 +264,7 @@
   /* These never belong on the formal sheet. */
   .plan-technical,
   .plan-summary,
+  .plan-actions,
   .verdict-banner,
   .compared-with,
   .plan-why,

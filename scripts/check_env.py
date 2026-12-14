@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.config import MIN_SUMO_VERSION  # noqa: E402
+from app.config import MIN_SUMO_VERSION, PROFILE  # noqa: E402
 from app.sim.binaries import find_binary, sumo_version  # noqa: E402
 
 MIN_PYTHON = (3, 11)
@@ -46,6 +46,7 @@ def main() -> int:
     print(f"sumo binary: {sumo_path}")
     print(f"netconvert binary: {netconvert_path}")
     print(f"SUMO version: {version_line}")
+    print(f"Simulation profile: {PROFILE}")
 
     try:
         if _version_tuple(version_line) < _version_tuple(MIN_SUMO_VERSION):

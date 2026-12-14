@@ -213,7 +213,7 @@ class Job(BaseModel):
 ## Endpoints
 
 ### GET /health
-`200 {"status": "ok", "sumo_version": "1.xx.x", "cpu_workers": 3}`
+`200 {"status": "ok", "sumo_version": "1.xx.x", "cpu_workers": 3, "profile": "field"}`
 
 ### POST /projects
 Create one intersection project. Either JSON body (bbox) or multipart (file):
@@ -514,6 +514,14 @@ Latest recommendation per period:
 `200` → `{"generated_at": ..., "plans": [PlanOutput], "note":
 "simulated estimates — validate with field observations"}`
 `404` if no optimization has run yet.
+
+### POST /projects/{id}/periods/{period_id}/play
+Local desktop app only: launch the stored period plan in `sumo-gui`.
+`200` → `{"status": "launched", "period_id": ..., "message": "SUMO simulation opened in a new window."}`
+`404` when the latest optimization has no plan for that period ·
+`409 PRECONDITION` when the simulation files are gone or `sumo-gui` is not
+available (cloud/headless installs) · `500 SUMO_FAILED` when SUMO rejects the
+generated program.
 
 ## Demo mode (no API involved)
 

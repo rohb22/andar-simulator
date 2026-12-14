@@ -1,0 +1,5 @@
+-r requirements.txt
+# Native desktop window for the installed app. pywebview uses Windows WebView2
+# (already present on Windows 10/11); when it is not installed, the launcher
+# falls back to the default browser.
+pywebview>=5.0,<6

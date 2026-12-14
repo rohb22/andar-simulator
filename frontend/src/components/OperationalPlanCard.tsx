@@ -6,6 +6,9 @@ import { rotationClock } from '../lib/plansView'
 
 interface OperationalPlanCardProps {
   plan: PlanOutput
+  /** Local desktop only: open this period in the SUMO GUI. */
+  onPlay?: () => void
+  playing?: boolean
 }
 
 function wholeSeconds(value: number): string {
@@ -21,7 +24,11 @@ function wholeSeconds(value: number): string {
  * deliberately absent: the tool's job is to output the best rotation it can,
  * not to explain an alternative control the project does not have.
  */
-export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) {
+export default function OperationalPlanCard({
+  plan,
+  onPlay,
+  playing = false,
+}: OperationalPlanCardProps) {
   const clearance = plan.plan.yellow_s + plan.plan.all_red_s
   const endTime = plan.window.split('-')[1] ?? plan.window
   const clocks = rotationClock(plan.window, plan.plan.phases, clearance)
@@ -110,6 +117,22 @@ export default function OperationalPlanCard({ plan }: OperationalPlanCardProps) 
             Repeat from step 1 until {endTime}.
           </p>
         </>
+      )}
+
+      {onPlay === undefined ? null : (
+        <div className="plan-actions">
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={onPlay}
+            disabled={playing}
+          >
+            {playing ? 'Opening SUMO…' : 'Play simulation'}
+          </button>
+          <span className="muted">
+            Opens the actual SUMO run in a separate window.
+          </span>
+        </div>
       )}
     </article>
   )

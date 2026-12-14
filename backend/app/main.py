@@ -13,11 +13,13 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -28,6 +30,7 @@ from app.api import intersection as intersection_api
 from app.api import jobs as jobs_api
 from app.api import network as network_api
 from app.api import phases as phases_api
+from app.api import play as play_api
 from app.api import projects as projects_api
 from app.api import results as results_api
 from app.jobs import runner as job_runner
@@ -153,15 +156,17 @@ class HealthResponse(BaseModel):
     status: str
     sumo_version: str
     cpu_workers: int
+    profile: str
 
 
 @app.get("/health", response_model=HealthResponse, tags=["meta"])
 def health() -> HealthResponse:
-    """Liveness probe plus the SUMO/worker facts the frontend shows (docs/api.md)."""
+    """Liveness probe plus the SUMO/profile facts the frontend shows (docs/api.md)."""
     return HealthResponse(
         status="ok",
         sumo_version=_sumo_version(),
         cpu_workers=cpu_workers(),
+        profile=cfg.PROFILE,
     )
 
 
@@ -176,3 +181,42 @@ app.include_router(demand_api.router)
 # Jobs (simulate/optimize/polling); results/plans read what a finished job stored.
 app.include_router(jobs_api.router)
 app.include_router(results_api.router)
+# Local desktop only: open the SUMO GUI for a stored period plan.
+app.include_router(play_api.router)
+
+# --- Optional same-origin frontend (installed desktop app) ------------------
+# The cloud deployment serves the built frontend from Cloudflare Pages and leaves
+# this off. The local launcher sets ANDAR_SERVE_FRONTEND=1 so one localhost
+# process serves both the API and the React build, with no CORS or second server.
+
+
+class SPAStaticFiles(StaticFiles):
+    """Static files with a BrowserRouter fallback for unknown app routes."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            # A missing asset still 404s; a route like /p/<id> gets index.html.
+            if exc.status_code == 404 and Path(path).suffix == "":
+                return await super().get_response("index.html", scope)
+            raise
+
+
+_FRONTEND_DIST = os.environ.get(
+    "ANDAR_FRONTEND_DIST", str(cfg.REPO_ROOT / "frontend" / "dist")
+)
+if os.environ.get("ANDAR_SERVE_FRONTEND", "").strip() == "1":
+    _dist_path = Path(_FRONTEND_DIST)
+    if not (_dist_path / "index.html").is_file():
+        raise RuntimeError(
+            f"ANDAR_SERVE_FRONTEND=1 but no frontend build was found at "
+            f"{_dist_path!s} (run `npm run build` in frontend/ or set "
+            f"ANDAR_FRONTEND_DIST)"
+        )
+    app.mount(
+        "/",
+        SPAStaticFiles(directory=_dist_path, html=True),
+        name="frontend",
+    )
+
