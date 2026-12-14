@@ -24,7 +24,11 @@ import ErrorNote from '../components/ErrorNote'
 import IntersectionSetup from '../components/IntersectionSetup'
 import NetworkMap from '../components/NetworkMap'
 import { toggleCenter } from '../lib/intersectionView'
-import { curatedEdgeView, LANE_LEGEND } from '../lib/networkView'
+import {
+  curatedEdgeView,
+  LANE_LEGEND,
+  shapeBounds,
+} from '../lib/networkView'
 
 /** What a map click selected; the editor only ever sees one at a time. */
 type Selection =
@@ -58,6 +62,8 @@ export default function NetworkPage({
   // "Show original drawing" reveals every road again, including ones that were
   // excluded, so a missed lane can be found and named.
   const [showOriginal, setShowOriginal] = useState(false)
+  // Bumped by "Focus on intersection" after the user pans away.
+  const [focusToken, setFocusToken] = useState(0)
   // Which project the rendered network belongs to, so a re-fetch keeps the
   // map (and the editor's success note) on screen while the new body loads.
   const shownProject = useRef<string | null>(null)
@@ -74,6 +80,7 @@ export default function NetworkPage({
       setCenterJunctionIds(null)
       setCuration(null)
       setShowOriginal(false)
+      setFocusToken(0)
     }
 
     getNetwork(projectId)
@@ -109,6 +116,55 @@ export default function NetworkPage({
 
   const drawnEdges = curated?.edges ?? network?.edges ?? []
   const armLabels = curated?.labels ?? null
+
+  // The tooltip and the map label must say the same name: saved street name
+  // first, then the OSM name / compass label handled inside NetworkMap.
+  const edgeNames = useMemo(() => {
+    const names: Record<string, string> = {}
+    if (curation !== null) {
+      for (const [edgeId, entry] of Object.entries(curation.edges)) {
+        const name = entry.name?.trim() ?? ''
+        if (name !== '') names[edgeId] = name
+      }
+    }
+    return names
+  }, [curation])
+
+  const excludedEdgeIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (curation !== null) {
+      for (const [edgeId, entry] of Object.entries(curation.edges)) {
+        if (entry.role === 'excluded') ids.add(edgeId)
+      }
+    }
+    return ids
+  }, [curation])
+
+  // The chosen intersection, not the whole imported area. The focus button
+  // uses this even while "Show original drawing" is on, so it always returns
+  // to the crossing the operator picked.
+  const focusBounds = useMemo(() => {
+    if (network === null) return null
+    const centre = new Set(centerJunctionIds ?? [])
+    const shapes: Array<[number, number][]> = []
+    if (curated !== null) {
+      for (const edge of curated.edges) shapes.push(edge.shape)
+    } else if (centre.size > 0) {
+      for (const edge of network.edges) {
+        if (centre.has(edge.from_junction) || centre.has(edge.to_junction)) {
+          shapes.push(edge.shape)
+        }
+      }
+    } else {
+      for (const edge of network.edges) shapes.push(edge.shape)
+    }
+    for (const junction of network.junctions) {
+      if (centre.has(junction.id)) {
+        shapes.push([[junction.lon, junction.lat]])
+      }
+    }
+    return shapeBounds(shapes)
+  }, [network, curated, centerJunctionIds])
 
   return (
     <section className="card tab-panel" role="tabpanel" aria-label="Network">
@@ -191,6 +247,14 @@ export default function NetworkPage({
             <button
               type="button"
               className="button-secondary"
+              title="Fit the map back to the chosen intersection"
+              onClick={() => setFocusToken((value) => value + 1)}
+            >
+              Focus on intersection
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
               aria-pressed={showOriginal}
               onClick={() => setShowOriginal((value) => !value)}
             >
@@ -215,6 +279,10 @@ export default function NetworkPage({
             centerJunctionIds={centerJunctionIds}
             edges={drawnEdges}
             armLabels={armLabels}
+            edgeNames={edgeNames}
+            excludedEdgeIds={excludedEdgeIds}
+            focusBounds={focusBounds}
+            focusToken={focusToken}
             selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
             selectedJunctionId={
               selection?.kind === 'junction' ? selection.id : null

@@ -157,6 +157,28 @@ export function approachMarkers(
   return markers
 }
 
+/**
+ * The name a road is called by on screen and in its hover tooltip.
+ *
+ * Priority is the operator's saved street name, then the OSM name, then the
+ * compass label, then a readable edge id. The old tooltip used only the OSM
+ * name and said "(unnamed edge)" even when the map label showed a saved name;
+ * both now use this one rule so they can never disagree.
+ */
+export function edgeDisplayName(
+  edge: Edge,
+  curatedName?: string | null,
+): string {
+  const curated = curatedName?.trim() ?? ''
+  if (curated !== '') return curated
+  const osm = edge.name.trim()
+  if (osm !== '') return osm
+  if (edge.label !== undefined && edge.label !== '') {
+    return `${edge.label} approach`
+  }
+  return `Road ${edge.id}`
+}
+
 /** One street-name pill on a kept arm, already positioned for Leaflet. */
 export interface CuratedArmLabel {
   edgeId: string
@@ -227,14 +249,7 @@ export function curatedEdgeView(
   for (const { edge } of byPair.values()) {
     const position = edgeMidpoint(edge.shape)
     if (position === null) continue
-    const curatedName = document.edges[edge.id]?.name?.trim() ?? ''
-    const osmName = edge.name.trim()
-    const text =
-      curatedName !== ''
-        ? curatedName
-        : osmName !== ''
-          ? osmName
-          : (edge.label ?? `road ${roadPairKey(edge.id)}`)
+    const text = edgeDisplayName(edge, document.edges[edge.id]?.name)
     labels.push({ edgeId: edge.id, text, position })
   }
 

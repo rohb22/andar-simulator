@@ -36,6 +36,7 @@ import 'leaflet/dist/leaflet.css'
 import type { Edge, NetworkGeometry } from '../api/types'
 import {
   approachMarkers,
+  edgeDisplayName,
   laneColor,
   shapeBounds,
   type CuratedArmLabel,
@@ -110,28 +111,62 @@ function armIcon(text: string): L.DivIcon {
   })
 }
 
-/** `useMap()` child: fits the whole network once bounds are known. */
-function FitBounds({ bounds }: { bounds: ShapeBounds | null }) {
+/**
+ * `useMap()` child: fits the network once bounds are known, and fits the
+ * chosen intersection again whenever `focusToken` changes (the "Focus on
+ * intersection" button). Leaflet's map object is imperative, so the token is
+ * the smallest way to ask it to recentre without exposing the map instance.
+ */
+function FitBounds({
+  bounds,
+  focusBounds = null,
+  focusToken = 0,
+}: {
+  bounds: ShapeBounds | null
+  focusBounds?: ShapeBounds | null
+  focusToken?: number
+}) {
   const map = useMap()
 
   useEffect(() => {
-    if (bounds === null) return
+    // On the first fit use the drawn edges; a focus request uses the chosen
+    // intersection's own bounds even while the original drawing is open.
+    const target = focusToken > 0 ? (focusBounds ?? bounds) : bounds
+    if (target === null) return
     const corners: [[number, number], [number, number]] = [
-      [bounds.minLat, bounds.minLon],
-      [bounds.maxLat, bounds.maxLon],
+      [target.minLat, target.minLon],
+      [target.maxLat, target.maxLon],
     ]
     map.fitBounds(corners, { padding: [24, 24] })
-  }, [map, bounds])
+  }, [map, bounds, focusBounds, focusToken])
 
   return null
 }
 
-/** Hover tooltip body: the contract fields, nothing recomputed. */
-function EdgeTooltipBody({ edge }: { edge: Edge }) {
-  const name = edge.name.trim() === '' ? '(unnamed edge)' : edge.name
+interface EdgeTooltipProps {
+  edge: Edge
+  /** The saved street name for this edge, when there is one. */
+  curatedName?: string | null
+  /** True when the curation excludes the road from the intersection. */
+  excluded?: boolean
+}
+
+/** Hover tooltip body: the same name the map label uses, plus edge details. */
+function EdgeTooltipBody({ edge, curatedName, excluded }: EdgeTooltipProps) {
+  const name = edgeDisplayName(edge, curatedName)
+  const compass =
+    edge.label !== undefined && edge.label !== '' && name !== `${edge.label} approach`
+      ? `${edge.label} approach`
+      : null
   return (
     <>
       <strong>{name}</strong>
+      {compass !== null ? (
+        <>
+          <br />
+          <span className="muted">{compass}</span>
+        </>
+      ) : null}
       <br />
       {edge.lane_count} lane{edge.lane_count === 1 ? '' : 's'} ·{' '}
       {edge.speed_kmh} km/h
@@ -139,6 +174,12 @@ function EdgeTooltipBody({ edge }: { edge: Edge }) {
       {edge.one_way ? 'one-way' : 'two-way'}
       <br />
       <code>{edge.id}</code>
+      {excluded === true ? (
+        <>
+          <br />
+          <span className="warning">Not part of your intersection</span>
+        </>
+      ) : null}
       <br />
       <span className="muted">click to select for editing</span>
     </>
@@ -164,6 +205,14 @@ interface NetworkMapProps {
    * normal compass labels from the drawn edges.
    */
   armLabels?: ReadonlyArray<CuratedArmLabel> | null
+  /** Saved street names by edge id, used by the hover tooltip. */
+  edgeNames?: Readonly<Record<string, string>> | null
+  /** Edges the curation excludes; the tooltip says so in the original view. */
+  excludedEdgeIds?: ReadonlySet<string> | null
+  /** The chosen intersection's bounds for the "Focus on intersection" button. */
+  focusBounds?: ShapeBounds | null
+  /** Incremented by the focus button; 0 means the initial fit only. */
+  focusToken?: number
   /** Selected by a map click; lifted to NetworkPage for the editor. */
   selectedEdgeId?: string | null
   selectedJunctionId?: string | null
@@ -177,6 +226,10 @@ export default function NetworkMap({
   centerJunctionIds = null,
   edges = network.edges,
   armLabels = null,
+  edgeNames = null,
+  excludedEdgeIds = null,
+  focusBounds = null,
+  focusToken = 0,
   selectedEdgeId = null,
   selectedJunctionId = null,
   onEdgeClick,
@@ -220,7 +273,11 @@ export default function NetworkMap({
       className="network-map"
     >
       <TileLayer url={OSM_TILES} attribution={OSM_ATTRIBUTION} maxZoom={19} />
-      <FitBounds bounds={bounds} />
+      <FitBounds
+        bounds={bounds}
+        focusBounds={focusBounds}
+        focusToken={focusToken}
+      />
 
       {edges.map((edge) => {
         const isSelected = edge.id === selectedEdgeId
@@ -241,7 +298,11 @@ export default function NetworkMap({
             }}
           >
             <Tooltip sticky>
-              <EdgeTooltipBody edge={edge} />
+              <EdgeTooltipBody
+                edge={edge}
+                curatedName={edgeNames?.[edge.id]}
+                excluded={excludedEdgeIds?.has(edge.id) ?? false}
+              />
             </Tooltip>
           </Polyline>
         )

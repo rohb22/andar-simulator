@@ -4,6 +4,7 @@ import type { Edge, IntersectionDoc } from '../api/types'
 import {
   approachMarkers,
   curatedEdgeView,
+  edgeDisplayName,
   edgeMidpoint,
   LANE_COLORS,
   LANE_LEGEND,
@@ -263,7 +264,33 @@ it('uses the OSM name, then the compass label, then the pair id', () => {
   )
 
   const names = view.labels.map((label) => label.text).sort()
-  expect(names).toEqual(['E', 'OSM name', 'road 203'])
+  expect(names).toEqual(['E approach', 'OSM name', 'Road 203'])
+})
+
+it('names a road the same way on the map and in its tooltip', () => {
+  const unnamed = edge({
+    id: '358358371#1',
+    name: '   ',
+    label: undefined,
+    shape: [[0, 0], [0, 0.01]],
+  })
+  const osmNamed = edge({
+    id: '2',
+    name: 'National Avenue',
+    shape: [[0, 0], [0, 0.01]],
+  })
+  const compass = edge({
+    id: '3',
+    name: '',
+    label: 'N',
+    shape: [[0, 0], [0, 0.01]],
+  })
+
+  expect(edgeDisplayName(unnamed, 'soldiers')).toBe('soldiers')
+  expect(edgeDisplayName(unnamed)).toBe('Road 358358371#1')
+  expect(edgeDisplayName(osmNamed, 'saved name')).toBe('saved name')
+  expect(edgeDisplayName(osmNamed)).toBe('National Avenue')
+  expect(edgeDisplayName(compass)).toBe('N approach')
 })
 
 it('an empty centre leaves every edge on the original drawing', () => {

@@ -118,9 +118,17 @@ roads that do not touch the centre, and internal centre edges are hidden.
 
 A secondary **Show original drawing** button toggles the full imported network
 (and its compass labels) so a missed lane can be found; the button then reads
-**Show only my intersection**. The curated state is driven by the same document
-the setup panel saves, so saving updates the drawing without a reload. Never
-show the raw SUMO junction word `priority` to the operator: use
+**Show only my intersection**. Next to it, **Focus on intersection** refits the
+map to the chosen centre and its arms after the user pans away; it works in
+both drawings and never changes saved data. The curated state is driven by the
+same document the setup panel saves, so saving updates the drawing without a
+reload.
+
+Hover tooltips use the **same name rule as the map label**: saved street name,
+then OSM name, then `<compass> approach`, then `Road <edge id>`. Never show
+`(unnamed edge)` when a map label exists. In the original drawing an excluded
+road's tooltip says **Not part of your intersection**. Never show the raw SUMO
+junction word `priority` to the operator: use
 **Unregulated — no signal or officer**, **Signalized — traffic lights**, or
 **Give-way rules — no signal (map default)**.
 
