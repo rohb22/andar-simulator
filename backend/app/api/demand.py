@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -289,8 +290,14 @@ def _invalid(message: str, details: list[str] | None = None) -> JSONResponse:
 # --- Upload pipeline --------------------------------------------------------
 
 
-def _periods_of(counts: CountsResult) -> list[dict]:
-    """The contract's `PeriodSummary` list, in configured order (Task 2.2)."""
+def _periods_of(counts: CountsResult, rows=None) -> list[dict]:
+    """The contract's `PeriodSummary` list, in configured order (Task 2.2).
+
+    ``rows`` is the expanded demand when it differs from the parsed rows (for
+    example when the operator says the CSV is veh/h). Totals and coverage must
+    describe the demand the simulator will actually run, not the raw file.
+    """
+    effective = counts if rows is None else replace(counts, rows=list(rows))
     return [
         {
             "id": summary.period_id,
@@ -301,7 +308,7 @@ def _periods_of(counts: CountsResult) -> list[dict]:
             "covered_minutes": summary.covered_minutes,
             "assumed_zero": summary.assumed_zero,
         }
-        for summary in period_summary(counts)
+        for summary in period_summary(effective)
     ]
 
 
@@ -538,7 +545,7 @@ def _process_upload(
             counts_unit=counts_unit,
             available_turns=available_turns,
         )
-        periods = _periods_of(counts)
+        periods = _periods_of(counts, expanded.rows)
         # 2. Label dry-run for every complete period (no SUMO, just validation).
         _dry_run_flows(
             net,

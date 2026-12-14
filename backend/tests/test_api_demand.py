@@ -365,6 +365,29 @@ def test_t_junction_upload_succeeds_with_the_adjusted_split(data_dir: Path) -> N
     assert stored.json()["demand"] == demand
 
 
+def test_vph_summary_reports_converted_vehicles_not_the_raw_rates(
+    project: dict, data_dir: Path
+) -> None:
+    """600 veh/h over four 30-minute bins is 1,200 vehicles, not 2,400."""
+    content = (
+        "time_start,time_end,approach,count\n"
+        "07:00,07:30,N,600\n"
+        "07:30,08:00,N,600\n"
+        "08:00,08:30,N,600\n"
+        "08:30,09:00,N,600\n"
+    )
+    response = _upload(project["id"], "vph.csv", content, counts_unit="vph")
+    assert response.status_code == 200, response.text
+
+    demand = response.json()["demand"]
+    assert demand["assumptions"][0]["kind"] == "counts_unit"
+    periods = {period["id"]: period for period in demand["periods"]}
+    assert periods["am_peak"]["status"] == "complete"
+    assert periods["am_peak"]["covered_minutes"] == 120
+    assert periods["am_peak"]["total_vehicles"] == 1200
+    assert _status(project["id"]) == "demand_ready"
+
+
 # --- Curated arm names (addendum curation, Task C.2) ------------------------
 
 
