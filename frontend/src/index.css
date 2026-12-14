@@ -2268,9 +2268,8 @@ body {
 
 /* --- Plain field plan ------------------------------------------------------ */
 
-/* Screen readers see the print title and note; they only appear on paper. */
-.plan-print-header,
-.plan-print-footer {
+/* The cover page and its footer only exist on paper. */
+.plan-cover {
   display: none;
 }
 

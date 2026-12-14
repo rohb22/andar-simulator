@@ -72,8 +72,17 @@ sentence that no rotation can serve the demand; no table is invented.
 
 The plan is a field document: period heading, rotation table, clock times,
 repeat line, and one simulated-estimate note. Print it through the browser’s
-own dialog; `print.css` produces a plain black-and-white sheet with one period
-per page.
+own dialog; `print.css` produces a plain black-and-white sheet with:
+
+1. a **cover page** — document title, project name, preparation time, minimum
+   hold, maximum cycle, fixed-cycle setting, a period summary table, and a
+   black-and-white schematic of the saved road layout;
+2. **one period per page** after it, with step / action / hold / clock table.
+
+The cover schematic is built from the saved network geometry (`lib/planMap.ts`)
+rather than a tile screenshot: tiles may not load offline, print in colour, and
+carry attribution; a vector schematic is crisp, free, and uses the same kept
+arms and street names as the plan.
 
 ## Operator timing clamps (advanced timing option)
 

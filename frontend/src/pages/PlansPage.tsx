@@ -16,10 +16,20 @@
 
 import { useEffect, useMemo, useState } from 'react'
 
-import { ApiError, getPlans } from '../api/client'
-import type { PlansResponse } from '../api/types'
+import {
+  ApiError,
+  getIntersection,
+  getNetwork,
+  getPlans,
+} from '../api/client'
+import type {
+  IntersectionDoc,
+  NetworkGeometry,
+  PlansResponse,
+} from '../api/types'
 import ErrorNote from '../components/ErrorNote'
 import OperationalPlanCard from '../components/OperationalPlanCard'
+import PlanCover from '../components/PlanCover'
 import { planCards } from '../lib/plansView'
 import '../print.css'
 
@@ -36,6 +46,10 @@ export default function PlansPage({
   const [response, setResponse] = useState<PlansResponse | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  // Cover-page material. A failed lookup leaves the cover without a map and
+  // never blocks the plan tables.
+  const [network, setNetwork] = useState<NetworkGeometry | null>(null)
+  const [intersection, setIntersection] = useState<IntersectionDoc | null>(null)
 
   useEffect(() => {
     if (projectId === '') return
@@ -55,6 +69,21 @@ export default function PlansPage({
         if (cancelled) return
         setError(cause)
         setLoaded(true)
+      })
+
+    getNetwork(projectId)
+      .then((body) => {
+        if (!cancelled) setNetwork(body)
+      })
+      .catch(() => {
+        if (!cancelled) setNetwork(null)
+      })
+    getIntersection(projectId)
+      .then((body) => {
+        if (!cancelled) setIntersection(body.intersection)
+      })
+      .catch(() => {
+        if (!cancelled) setIntersection(null)
       })
 
     return () => {
@@ -77,13 +106,15 @@ export default function PlansPage({
       role="tabpanel"
       aria-label="Plans"
     >
-      <header className="plan-print-header">
-        <h1>Traffic control plan</h1>
-        <p>{projectName ?? 'Intersection'}</p>
-      </header>
-      <footer className="plan-print-footer">
-        Simulated estimates — validate on site before field use.
-      </footer>
+      {response !== null && cards.length > 0 ? (
+        <PlanCover
+          projectName={projectName}
+          plans={cards}
+          generatedAt={response.generated_at}
+          network={network}
+          intersection={intersection}
+        />
+      ) : null}
 
       <div className="page-heading">
         <div>

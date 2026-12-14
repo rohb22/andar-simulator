@@ -98,7 +98,7 @@ With the simple all-period file loaded, run the analysis and open **Step 4**:
 1. All analyzed periods appear, each with its own rotation.
 2. There is no “Not recommended”, “Compared with”, “Why”, “Optimal for these counts”, or “current control” text.
 3. Click **Print or save as PDF**.
-4. Check the print preview: title and intersection name, one period per page, a plain table with step / action / hold / clock, and the repeat line.
+4. Check the print preview: a cover page with the project name, minimum hold, maximum cycle, fixed-cycle setting, period summary and road schematic; then one period per page with a plain step / action / hold / clock table and the repeat line.
 
 ### 6. Counts unit
 
