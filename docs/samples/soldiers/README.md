@@ -74,8 +74,9 @@ Hard-refresh the frontend.
    - PM: complete, 1,800, 120 of 120 min
    - Night: complete, 593, 480 of 480 min
 4. Confirm the old **Assumptions applied** block is gone.
-5. Go to **Step 3**, select all four periods, leave **Current arrangement** on **Unregulated**, and run.
-6. Read each verdict and the **Compared with:** line.
+5. Go to **Step 3**. The period list is a single-choice list — choose **one period at a time**:
+   AM Peak, run it; then Midday, run it; then PM Peak; then Night.
+6. For each run, read the verdict and the **Compared with:** line.
 7. Open **Step 4** and print one rotation. Check the clock times and the `Recommendation:` line.
 
 ### 3. Rich format
