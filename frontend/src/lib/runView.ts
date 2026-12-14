@@ -155,24 +155,30 @@ export function parseMinHoldInput(raw: string): MinHoldInput {
 }
 
 /**
- * The `POST /optimize` body for one period: the selected period, the optional
+ * The `POST /optimize` body: every period with complete counts, the optional
  * fixed cycle, the optional minimum hold, and the comparison baseline. Empty
  * inputs are omitted so the backend's own defaults apply (10 s hold, Webster's
  * cycle, unregulated baseline), never re-sent here as if the browser had chosen
- * them.
+ * them. A fixed cycle is applied to every analyzed period; leaving it blank is
+ * the normal path.
  */
 export function optimizeRequest(
-  periodId: string,
+  periodIds: string | readonly string[],
   cycle: CycleInput,
   minHold: MinHoldInput,
   baseline: BaselineRequest | null = null,
 ): OptimizeRequest {
+  const periods = typeof periodIds === 'string' ? [periodIds] : [...periodIds]
   return {
-    periods: [periodId],
+    periods,
     ...(minHold.value === null ? {} : { min_hold_s: minHold.value }),
-    ...(cycle.value === null
+    ...(cycle.value === null || periods.length === 0
       ? {}
-      : { period_cycles: { [periodId]: cycle.value } }),
+      : {
+          period_cycles: Object.fromEntries(
+            periods.map((periodId) => [periodId, cycle.value as number]),
+          ),
+        }),
     ...(baseline === null ? {} : { baseline }),
   }
 }

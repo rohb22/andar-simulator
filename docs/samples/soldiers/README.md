@@ -74,31 +74,30 @@ Hard-refresh the frontend.
    - PM: complete, 1,800, 120 of 120 min
    - Night: complete, 593, 480 of 480 min
 4. Confirm the old **Assumptions applied** block is gone.
-5. Go to **Step 3**. The period list is a single-choice list — choose **one period at a time**:
-   AM Peak, run it; then Midday, run it; then PM Peak; then Night.
-6. For each run, read the verdict and the **Compared with:** line.
+5. Go to **Step 3**. It lists all four periods and analyzes every one with complete counts in a single job. Click **Find a better plan for every period** once.
+6. In the results, read the verdict and **Compared with:** line for each of the four periods.
 7. Open **Step 4** and print one rotation. Check the clock times and the `Recommendation:` line.
 
 ### 3. Rich format
 
 1. Back in **Step 2**, upload `soldiers_counts_full_all_periods.csv`.
 2. Confirm the badge is **Rich format (full)** and all four periods are complete with total 5,063.
-3. Run one period (AM is enough) and confirm the result uses the turn-level counts.
-4. Upload `soldiers_counts_full_am_classes.csv`, confirm AM = 1,380, run AM, and confirm it runs with the four vehicle classes.
+3. Run the analysis once and confirm the result uses the turn-level counts for all four periods.
+4. Upload `soldiers_counts_full_am_classes.csv`, confirm AM = 1,380, and run the analysis. Only AM has data, so the other periods appear as not analyzed; the AM result uses the four vehicle classes.
 
 ### 4. Verdict cases
 
-1. Upload `soldiers_counts_light_am.csv`, run AM, and record the verdict. Expected: **not recommended / keep current**.
-2. Upload `soldiers_counts_heavy_am.csv`, run AM, and confirm the **red not-feasible** result. The sentence must name the overloaded streets and offer options.
+1. Upload `soldiers_counts_light_am.csv` and run the analysis. Record the AM verdict. Expected: **not recommended / keep current**.
+2. Upload `soldiers_counts_heavy_am.csv` and run the analysis. Confirm the **red not-feasible** AM result. The sentence must name the overloaded streets and offer options.
 3. Upload `soldiers_counts_simple_all_periods.csv` again before finishing, so the project is left in the normal state.
 
 ### 5. Baseline modes
 
 With the simple all-period file loaded:
 
-1. Run AM with **Unregulated (default)**. Expect `Compared with: unregulated junction (no signal or officer)`.
-2. Run AM again with **As imported with the map**. On this project expect `Compared with: junction as imported with the map (no signal or officer)`.
-3. Run AM with **Enter current timing…** and enter one green per phase. Confirm the cycle shown and the `Compared with: your entered current plan …` line.
+1. Run the analysis with **Unregulated (default)**. Expect `Compared with: unregulated junction (no signal or officer)`.
+2. Run it again with **As imported with the map**. On this project expect `Compared with: junction as imported with the map (no signal or officer)`.
+3. Run it with **Enter current timing…** and enter one green per phase. Confirm the cycle shown and the `Compared with: your entered current plan …` line.
 4. Confirm the printed plan carries the same `Compared with:` line.
 
 ### 6. Counts unit

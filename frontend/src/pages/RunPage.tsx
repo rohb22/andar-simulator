@@ -1,12 +1,12 @@
 /**
- * The Run & results tab (Task 4.6): choose a period from the stored demand,
- * optionally fix the cycle, run the before-scenario simulation or the
- * optimizer, watch the job's live `step`, and read the results.
+ * The Run & results tab (Task 4.6): analyze every period that has complete
+ * counts in one job, optionally fix the cycle, watch the job's live `step`,
+ * and read the results for all periods.
  *
  * Two rules from AGENTS.md drive this page:
  *
- * * §7 — a `no_data` period is shown but never runnable: the optimizer does not
- *   invent demand, so the selector disables it with the reason.
+ * * §7 — a `no_data` period is shown but never sent: the optimizer does not
+ *   invent demand, so the period list explains why it is not analyzed.
  * * §9/§10 — every number is a simulated estimate, and validation is shown with
  *   the level it was computed at. Those labels live in `ResultsView`.
  *
@@ -15,9 +15,9 @@
  * and only splits it across phases by demand. The minimum-hold input is the
  * other half of that workflow: how long each direction is held (7–40 s,
  * default 10 s), so a low-demand plan grows its cycle instead of asking an
- * enforcer for an unusable 7 s hold. Both are sent per period via
- * `optimizeRequest`, never clamped client-side — an out-of-bounds value must
- * come back from the API as a verbatim `400` (AGENTS.md §14: no silent
+ * enforcer for an unusable 7 s hold. Both are sent for every analyzed period
+ * via `optimizeRequest`, never clamped client-side — an out-of-bounds value
+ * must come back from the API as a verbatim `400` (AGENTS.md §14: no silent
  * fallbacks).
  */
 
@@ -29,7 +29,6 @@ import {
   getJob,
   getPhases,
   optimize,
-  simulate,
 } from '../api/client'
 import type { BaselineMode, DemandSummary, Job } from '../api/types'
 import ErrorNote from '../components/ErrorNote'
@@ -57,7 +56,6 @@ export default function RunPage({ projectId }: RunPageProps) {
   const [demandLoaded, setDemandLoaded] = useState(false)
   const [demandError, setDemandError] = useState<unknown>(null)
 
-  const [selected, setSelected] = useState<string>('')
   const [cycleText, setCycleText] = useState('')
   const [minHoldText, setMinHoldText] = useState(String(MIN_HOLD_RANGE_S.default))
 
@@ -80,7 +78,6 @@ export default function RunPage({ projectId }: RunPageProps) {
     setDemand(null)
     setDemandLoaded(false)
     setDemandError(null)
-    setSelected('')
     setCycleText('')
     setMinHoldText(String(MIN_HOLD_RANGE_S.default))
     setBaselineMode('unregulated')
@@ -93,10 +90,8 @@ export default function RunPage({ projectId }: RunPageProps) {
     getDemand(projectId)
       .then((body) => {
         if (cancelled) return
-        const options = periodOptions(body.demand)
         setDemand(body.demand)
         setDemandLoaded(true)
-        setSelected(options.find((option) => option.selectable)?.id ?? '')
       })
       .catch((cause: unknown) => {
         if (cancelled) return
@@ -151,6 +146,10 @@ export default function RunPage({ projectId }: RunPageProps) {
   }, [jobId, jobStatus, pollError])
 
   const options = useMemo(() => periodOptions(demand), [demand])
+  const runnablePeriods = useMemo(
+    () => options.filter((option) => option.selectable).map((option) => option.id),
+    [options],
+  )
   const cycle = parseCycleInput(cycleText)
   const minHold = parseMinHoldInput(minHoldText)
   const baselineInput = parseBaselineInput(
@@ -164,13 +163,12 @@ export default function RunPage({ projectId }: RunPageProps) {
   const noDemand =
     demandError instanceof ApiError && demandError.code === 'NOT_FOUND'
 
-  async function start(kind: 'simulate' | 'optimize') {
-    if (selected === '' || busy) return
+  async function start() {
+    if (runnablePeriods.length === 0 || busy) return
     if (
-      kind === 'optimize' &&
-      (cycle.error !== null ||
-        minHold.error !== null ||
-        baselineInput.error !== null)
+      cycle.error !== null ||
+      minHold.error !== null ||
+      baselineInput.error !== null
     ) {
       return
     }
@@ -181,13 +179,10 @@ export default function RunPage({ projectId }: RunPageProps) {
     setJob(null)
 
     try {
-      const created =
-        kind === 'simulate'
-          ? await simulate(projectId, { period_id: selected, scenario: 'before' })
-          : await optimize(
-              projectId,
-              optimizeRequest(selected, cycle, minHold, baselineInput.request),
-            )
+      const created = await optimize(
+        projectId,
+        optimizeRequest(runnablePeriods, cycle, minHold, baselineInput.request),
+      )
       setJob(created)
     } catch (cause) {
       setStartError(cause)
@@ -203,7 +198,8 @@ export default function RunPage({ projectId }: RunPageProps) {
           <span className="eyebrow">Step 3 of 4</span>
           <h2>Run the traffic analysis</h2>
           <p className="section-intro">
-            Choose a time period, then compare the current setup with an improved plan.
+            Every period with complete counts is analyzed together, so the plan
+            covers the whole day.
           </p>
         </div>
         {job !== null ? <span className="status-badge">Analysis {job.status}</span> : null}
@@ -233,30 +229,20 @@ export default function RunPage({ projectId }: RunPageProps) {
 
       {demand !== null ? (
         <>
-          <section className="demand-section" aria-label="Period">
-            <h3>Choose a time period</h3>
+          <section className="demand-section" aria-label="Periods">
+            <h3>Periods in this analysis</h3>
+            <p className="muted">
+              {runnablePeriods.length} of {options.length} period
+              {options.length === 1 ? '' : 's'} have complete counts and will be
+              analyzed together.
+            </p>
             {options.length === 0 ? (
               <p className="muted">The stored demand lists no periods.</p>
             ) : (
               <ul className="period-choice-list">
                 {options.map((option) => (
-                  <li
-                    key={option.id}
-                    className={
-                      selected === option.id
-                        ? 'period-choice active'
-                        : 'period-choice'
-                    }
-                  >
-                    <label className="period-choice-label">
-                      <input
-                        type="radio"
-                        name="run-period"
-                        value={option.id}
-                        checked={selected === option.id}
-                        disabled={!option.selectable || busy}
-                        onChange={() => setSelected(option.id)}
-                      />
+                  <li key={option.id} className="period-choice">
+                    <span className="period-choice-label">
                       <span>
                         <strong>{option.label}</strong>{' '}
                         <code>{option.window}</code>
@@ -267,10 +253,10 @@ export default function RunPage({ projectId }: RunPageProps) {
                       <span className="muted">
                         {option.totalVehicles} vehicles
                       </span>
-                    </label>
+                    </span>
                     {option.selectable ? null : (
                       <p className="muted period-choice-reason">
-                        {option.reason}
+                        Not analyzed: {option.reason}
                       </p>
                     )}
                   </li>
@@ -437,9 +423,14 @@ export default function RunPage({ projectId }: RunPageProps) {
             <div className="submit-row run-action-row">
               <button
                 type="button"
-                className="button-secondary"
-                onClick={() => void start('simulate')}
-                disabled={selected === '' || busy}
+                onClick={() => void start()}
+                disabled={
+                  runnablePeriods.length === 0 ||
+                  busy ||
+                  cycle.error !== null ||
+                  minHold.error !== null ||
+                  baselineInput.error !== null
+                }
               >
                 {starting ? (
                   <>
@@ -447,26 +438,15 @@ export default function RunPage({ projectId }: RunPageProps) {
                     Starting…
                   </>
                 ) : (
-                  'Check current setup'
+                  'Find a better plan for every period'
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => void start('optimize')}
-                disabled={
-                  selected === '' ||
-                  busy ||
-                  cycle.error !== null ||
-                  minHold.error !== null ||
-                  baselineInput.error !== null
-                }
-              >
-                Find a better plan
-              </button>
               <span className="muted">
-                {selected === ''
-                  ? 'Choose a period with complete counts'
-                  : 'Ready to analyze'}
+                {runnablePeriods.length === 0
+                  ? 'No period has complete counts yet — upload counts in Step 2'
+                  : `Ready to analyze ${runnablePeriods.length} period${
+                      runnablePeriods.length === 1 ? '' : 's'
+                    }`}
               </span>
             </div>
           </section>

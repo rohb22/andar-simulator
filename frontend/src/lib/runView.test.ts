@@ -156,6 +156,35 @@ it('omits blank inputs so the backend defaults apply', () => {
   ).toEqual({ periods: ['am_peak'] })
 })
 
+it('sends every period with complete counts and one shared fixed cycle', () => {
+  expect(
+    optimizeRequest(
+      ['am_peak', 'midday', 'pm_peak', 'night'],
+      { value: 120, error: null },
+      { value: 15, error: null },
+    ),
+  ).toEqual({
+    periods: ['am_peak', 'midday', 'pm_peak', 'night'],
+    min_hold_s: 15,
+    period_cycles: {
+      am_peak: 120,
+      midday: 120,
+      pm_peak: 120,
+      night: 120,
+    },
+  })
+})
+
+it('never sends a cycle map when there is no period to analyze', () => {
+  expect(
+    optimizeRequest(
+      [],
+      { value: 120, error: null },
+      { value: null, error: null },
+    ),
+  ).toEqual({ periods: [] })
+})
+
 // --- barData -----------------------------------------------------------------
 
 it('builds the three before/after series with the reported seed spread', () => {
