@@ -1,0 +1,6 @@
+time_start,time_end,approach,count
+07:00,08:00,northbound,260
+08:00,09:00,northbound,240
+07:00,08:00,southbound,230
+08:00,09:00,southbound,250
+07:00,08:00,ghost,100

@@ -1,0 +1,7 @@
+time_start,time_end,approach,count
+07:00,08:00,northbound,4200
+07:00,08:00,southbound,4200
+07:00,08:00,soldiers,4200
+08:00,09:00,northbound,4200
+08:00,09:00,southbound,4200
+08:00,09:00,soldiers,4200
