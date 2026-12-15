@@ -10,6 +10,10 @@ import os
 import shutil
 import subprocess
 
+# On Windows the packaged app is a windowed process; spawning a console child
+# (sumo --version, netconvert, sumo) without this flashes a black cmd window.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
 
 def find_binary(name: str) -> str:
     """Return the full path of a SUMO binary such as ``"sumo"`` or ``"netconvert"``."""
@@ -45,6 +49,7 @@ def sumo_version() -> str:
         text=True,
         encoding="utf-8",
         errors="replace",
+        creationflags=NO_WINDOW,
     )
     if result.returncode != 0:
         raise RuntimeError(

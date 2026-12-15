@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app import config
-from app.sim.binaries import find_binary
+from app.sim.binaries import NO_WINDOW, find_binary
 
 # stderr fragments SUMO uses for the two warnings AGENTS.md §13 says to check.
 _TELEPORT_MARKER = "Teleporting vehicle"
@@ -146,6 +146,7 @@ class SimRunner:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=NO_WINDOW,
         )
         stderr_tail = result.stderr[-_STDERR_TAIL_CHARS:]
         if result.returncode != 0:

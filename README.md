@@ -160,8 +160,11 @@ cd ..
 - Each plan card has **Play simulation**: it opens the native SUMO GUI with the
   same flows and best plan used by the analysis (the real simulation view).
 - The launcher picks a free loopback port and retries if it is taken; port
-  8000 being busy is irrelevant. It runs Edge in its own per-launch profile so
-  the server stays alive exactly as long as the app window.
+  8000 being busy is irrelevant. The default window is **pywebview/WebView2**
+  (owned by the app process, so closing it stops the server cleanly); Edge app
+  mode is only a fallback when WebView2/pywebview is unavailable.
+- Windows child processes (`sumo`, `netconvert`) use `CREATE_NO_WINDOW`, so no
+  black cmd windows flash.
 - The PyInstaller bundle contains Python, SUMO (including `sumo-gui`) and the
   built frontend. Build the one-click installer with Inno Setup 7:
   `ISCC.exe installer\ANDAR.iss` → `dist\ANDAR-Setup.exe` (per-user, no admin;

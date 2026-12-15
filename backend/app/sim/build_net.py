@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 
 from app import config
-from app.sim.binaries import find_binary
+from app.sim.binaries import NO_WINDOW, find_binary
 
 # Plain-XML files netconvert writes for `--plain-output-prefix <prefix>`.
 PLAIN_SUFFIXES = ("nod", "edg", "con", "tll", "typ")
@@ -50,6 +50,7 @@ def run_netconvert(args: list[str]) -> subprocess.CompletedProcess:
         text=True,
         encoding="utf-8",
         errors="replace",
+        creationflags=NO_WINDOW,
     )
 
     # Last 2000 characters, as specified in docs/tasks/phase-1.md Task 1.3.

@@ -38,7 +38,7 @@ from app.models.errors import CODE_NOT_FOUND, error_response
 from app.optimize.optimizer import effective_junction_id
 from app.optimize.tls import enforcer_net, junction_type, write_program_additional
 from app.optimize.webster import TimingPhase, TimingPlan
-from app.sim.binaries import find_binary
+from app.sim.binaries import NO_WINDOW, find_binary
 from app.sim.network import load_net
 
 router = APIRouter()
@@ -226,6 +226,7 @@ def _animation_payload(prepared: Prepared) -> dict:
         encoding="utf-8",
         errors="replace",
         timeout=120,
+        creationflags=NO_WINDOW,
     )
     if result.returncode != 0:
         raise PlayError(
