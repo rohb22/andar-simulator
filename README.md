@@ -159,8 +159,13 @@ cd ..
   candidates). Development/test uses `ANDAR_PROFILE=thorough`.
 - Each plan card has **Play simulation**: it opens the native SUMO GUI with the
   same flows and best plan used by the analysis (the real simulation view).
-- The current source-run launcher is the packaging base; the installer bundles
-  Python, SUMO (including `sumo-gui`) and the built frontend.
+- The launcher picks a free loopback port and retries if it is taken; port
+  8000 being busy is irrelevant. It runs Edge in its own per-launch profile so
+  the server stays alive exactly as long as the app window.
+- The PyInstaller bundle contains Python, SUMO (including `sumo-gui`) and the
+  built frontend. Build the one-click installer with Inno Setup 7:
+  `ISCC.exe installer\ANDAR.iss` → `dist\ANDAR-Setup.exe` (per-user, no admin;
+  data stays in `%LOCALAPPDATA%\ANDAR\data`).
 
 ## Deployment
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -164,21 +165,44 @@ def _run() -> int:
 
     from app.main import app
 
-    port = free_port()
-    url = f"http://127.0.0.1:{port}/"
-    config = uvicorn.Config(
-        app,
-        host="127.0.0.1",
-        port=port,
-        log_level="warning",
-        log_config=None,
-    )
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, name="andar-local", daemon=True)
-    thread.start()
+    # Port 8000 being busy (or any other single port) does not matter: ask the
+    # OS for a free loopback port, and retry if another process grabs it in the
+    # fraction of a second before uvicorn binds.
+    server = None
+    thread = None
+    port = 0
+    url = ""
+    last_error: Exception | None = None
+    for _attempt in range(6):
+        candidate_port = free_port()
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=candidate_port,
+            log_level="warning",
+            log_config=None,
+        )
+        candidate = uvicorn.Server(config)
+        candidate_thread = threading.Thread(
+            target=candidate.run, name="andar-local", daemon=True
+        )
+        candidate_thread.start()
+        try:
+            wait_until_ready(f"http://127.0.0.1:{candidate_port}/health")
+        except Exception as exc:  # noqa: BLE001 - try another port
+            last_error = exc
+            candidate.should_exit = True
+            candidate_thread.join(timeout=5)
+            continue
+        server = candidate
+        thread = candidate_thread
+        port = candidate_port
+        url = f"http://127.0.0.1:{port}/"
+        break
+    if server is None or thread is None:
+        raise RuntimeError(f"could not start the local server on a free port: {last_error}")
 
     try:
-        wait_until_ready(f"http://127.0.0.1:{port}/health")
         print(f"ANDAR local: {url}")
         print(f"Data folder: {data}")
 
@@ -201,12 +225,15 @@ def _run() -> int:
             edge = edge_binary()
             if edge is not None:
                 print("Opening ANDAR in an Edge app window.")
-                # A dedicated profile keeps the app window independent from any
-                # Edge the user already has open. Without it Windows hands the
-                # URL to the existing Edge process, this launcher process exits
-                # immediately and the local server would be stopped under the
-                # open window (manifesting as ERR_CONNECTION_REFUSED).
-                profile = data.parent / "edge-profile"
+                # A fresh profile per launch keeps the app window independent
+                # from any Edge already running (including an older ANDAR
+                # profile's background process). Reusing a profile lets Edge
+                # hand the URL to the existing process and exit immediately,
+                # which made this launcher stop the server under the open
+                # window (ERR_CONNECTION_REFUSED).
+                profiles = data.parent / "edge-profiles"
+                profiles.mkdir(parents=True, exist_ok=True)
+                profile = profiles / f"run-{os.getpid()}-{int(time.time() * 1000)}"
                 profile.mkdir(parents=True, exist_ok=True)
                 app = subprocess.Popen(
                     [
@@ -214,13 +241,16 @@ def _run() -> int:
                         f"--app={url}",
                         f"--user-data-dir={profile}",
                         "--no-first-run",
+                        "--no-default-browser-check",
+                        "--disable-background-mode",
                         "--window-size=1400,950",
                         "--disable-features=Translate",
                     ]
                 )
-                print("Edge app pid:", app.pid)
+                print("Edge app pid:", app.pid, "profile:", profile)
                 app.wait()
                 print("Edge app window closed; stopping server.")
+                shutil.rmtree(profile, ignore_errors=True)
                 return 0
 
             print("No app window is available; opening the default browser.")
