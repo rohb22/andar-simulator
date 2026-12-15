@@ -158,7 +158,8 @@ cd ..
 - The default runtime profile is **field** (2 seeds, 15-minute eval, 12
   candidates). Development/test uses `ANDAR_PROFILE=thorough`.
 - Each plan card has **Play simulation**: it opens the native SUMO GUI with the
-  same flows and best plan used by the analysis (the real simulation view).
+  same flows and best plan used by the analysis, using SUMO's **real world**
+  vehicle scheme by default.
 - The launcher picks a free loopback port and retries if it is taken; port
   8000 being busy is irrelevant. The default window is **pywebview/WebView2**
   (owned by the app process, so closing it stops the server cleanly); Edge app

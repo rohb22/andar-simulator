@@ -63,6 +63,22 @@ ANIMATION_JSON = "animation.json"
 ANIMATION_RADIUS_M = 80.0
 
 # Vehicle colours are a frontend concern; the payload only names the type ids.
+# SUMO's native "real world" scheme draws vehicles as recognisable cars/buses/
+# trucks instead of the sparse default styling.
+GUI_SETTINGS_XML = (
+    '<viewsettings>\n'
+    '    <scheme name="real world"/>\n'
+    '    <delay value="50"/>\n'
+    '</viewsettings>\n'
+)
+
+
+def write_gui_settings(play_dir: Path) -> Path:
+    """Write the real-world view settings the native SUMO window opens with."""
+    play_dir.mkdir(parents=True, exist_ok=True)
+    path = play_dir / "gui-settings.xml"
+    path.write_text(GUI_SETTINGS_XML, encoding="utf-8")
+    return path
 
 
 class PlayError(Exception):
@@ -337,6 +353,7 @@ def play_period(project_id: str, period_id: str):
     except RuntimeError:
         return error_response(409, CODE_PRECONDITION, _MESSAGE_NO_GUI)
 
+    gui_settings = write_gui_settings(prepared.workdir / "play")
     command = [
         sumo_gui,
         "--net-file",
@@ -345,6 +362,8 @@ def play_period(project_id: str, period_id: str):
         str(prepared.flows),
         "--additional-files",
         f"{prepared.vtypes},{prepared.program}",
+        "--gui-settings-file",
+        str(gui_settings),
         "--begin",
         "0",
         "--end",

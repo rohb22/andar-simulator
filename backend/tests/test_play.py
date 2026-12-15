@@ -2,7 +2,12 @@
 
 from pathlib import Path
 
-from app.api.play import ANIMATION_RADIUS_M, _parse_fcd, _timing_plan
+from app.api.play import (
+    ANIMATION_RADIUS_M,
+    _parse_fcd,
+    _timing_plan,
+    write_gui_settings,
+)
 
 
 def test_timing_plan_rebuilds_the_stored_api_plan() -> None:
@@ -62,3 +67,11 @@ def test_parse_fcd_keeps_only_frames_after_warmup_and_crops_to_crossing(
     assert round(bounds["maxX"] - bounds["minX"], 1) == ANIMATION_RADIUS_M * 2
     assert round(bounds["maxY"] - bounds["minY"], 1) == ANIMATION_RADIUS_M * 2
     assert payload["edges"]
+
+
+def test_gui_settings_opens_in_real_world_scheme(tmp_path: Path) -> None:
+    path = write_gui_settings(tmp_path / "play")
+
+    text = path.read_text(encoding="utf-8")
+    assert '<scheme name="real world"/>' in text
+    assert "<delay value=\"50\"/>" in text

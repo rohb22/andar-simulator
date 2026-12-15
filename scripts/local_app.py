@@ -213,11 +213,12 @@ def _run() -> int:
                 webview = None
             if webview is not None:
                 webview.create_window(
-                    "ANDAR — traffic plan",
+                    "ANDAR",
                     url,
                     width=1400,
                     height=950,
                     min_size=(1000, 700),
+                    maximized=True,
                 )
                 webview.start()
                 return 0
@@ -244,6 +245,7 @@ def _run() -> int:
                         "--no-default-browser-check",
                         "--disable-background-mode",
                         "--window-size=1400,950",
+                        "--start-maximized",
                         "--disable-features=Translate",
                     ]
                 )
