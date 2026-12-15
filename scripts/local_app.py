@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -86,16 +87,38 @@ def wait_until_ready(url: str, timeout_s: float = 20.0) -> None:
     raise RuntimeError(f"the local backend did not answer {url}: {last_error}")
 
 
+def log_path() -> Path:
+    return default_data_dir().parent / "andar.log"
+
+
 def _ensure_std_streams() -> None:
-    """A --windowed PyInstaller exe has no stdout/stderr; uvicorn expects them."""
+    """A --windowed PyInstaller exe has no stdout/stderr; send them to a log."""
+    stream = None
+    try:
+        path = log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stream = open(path, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        stream = None
     if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        sys.stdout = stream or open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+        sys.stderr = stream or open(os.devnull, "w", encoding="utf-8")
 
 
-def main() -> int:
-    _ensure_std_streams()
+def _show_error(message: str) -> None:
+    """Show a native error box; a windowed exe has no console to print to."""
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "ANDAR could not start", 0x10)
+    except Exception:  # noqa: BLE001 - best effort only
+        pass
+
+
+def _run() -> int:
+    print("\n--- ANDAR start", time.strftime("%Y-%m-%d %H:%M:%S"), "---")
+    print("frozen:", getattr(sys, "frozen", False), "exe:", sys.executable)
     parser = argparse.ArgumentParser(description="Run ANDAR as a local app")
     parser.add_argument(
         "--browser",
@@ -125,6 +148,7 @@ def main() -> int:
 
     data = Path(args.data).resolve()
     data.mkdir(parents=True, exist_ok=True)
+    print("dist:", dist, "data:", data, "sumo:", os.environ.get("ANDAR_SUMO_HOME"))
 
     # Set every import-time setting before app.main is imported.
     os.environ["ANDAR_PROFILE"] = os.environ.get("ANDAR_PROFILE", "field")
@@ -177,15 +201,26 @@ def main() -> int:
             edge = edge_binary()
             if edge is not None:
                 print("Opening ANDAR in an Edge app window.")
+                # A dedicated profile keeps the app window independent from any
+                # Edge the user already has open. Without it Windows hands the
+                # URL to the existing Edge process, this launcher process exits
+                # immediately and the local server would be stopped under the
+                # open window (manifesting as ERR_CONNECTION_REFUSED).
+                profile = data.parent / "edge-profile"
+                profile.mkdir(parents=True, exist_ok=True)
                 app = subprocess.Popen(
                     [
                         edge,
                         f"--app={url}",
+                        f"--user-data-dir={profile}",
+                        "--no-first-run",
                         "--window-size=1400,950",
                         "--disable-features=Translate",
                     ]
                 )
+                print("Edge app pid:", app.pid)
                 app.wait()
+                print("Edge app window closed; stopping server.")
                 return 0
 
             print("No app window is available; opening the default browser.")
@@ -201,6 +236,18 @@ def main() -> int:
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+def main() -> int:
+    _ensure_std_streams()
+    try:
+        return _run()
+    except BaseException as exc:  # noqa: BLE001 - show a windowed-app error box
+        traceback.print_exc()
+        _show_error(
+            f"ANDAR could not start.\n\n{exc}\n\nLog file:\n{log_path()}"
+        )
+        return 1
 
 
 if __name__ == "__main__":
