@@ -30,6 +30,7 @@ import type {
   PhasePlanRequest,
   PhasesResponse,
   PlayResponse,
+  AnimationResponse,
   PlansResponse,
   ProjectListResponse,
   ProjectResponse,
@@ -497,6 +498,17 @@ export function playPeriod(
 ): Promise<PlayResponse> {
   return call<PlayResponse>(
     projectPath(projectId, `/periods/${encodeURIComponent(periodId)}/play`),
+    { method: 'POST' },
+  )
+}
+
+/** Record (or read the cache of) one period's in-app simulation clip. */
+export function getAnimation(
+  projectId: string,
+  periodId: string,
+): Promise<AnimationResponse> {
+  return call<AnimationResponse>(
+    projectPath(projectId, `/periods/${encodeURIComponent(periodId)}/animation`),
     { method: 'POST' },
   )
 }

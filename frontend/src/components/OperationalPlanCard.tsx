@@ -130,7 +130,7 @@ export default function OperationalPlanCard({
             {playing ? 'Opening SUMO…' : 'Play simulation'}
           </button>
           <span className="muted">
-            Opens the actual SUMO run in a separate window.
+            Opens the native SUMO simulation window for this period.
           </span>
         </div>
       )}

@@ -2361,6 +2361,114 @@ body {
   border-top: 1px solid #e5eaf1;
 }
 
+/* --- In-app simulation player --------------------------------------------- */
+
+.animation-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  padding: 24px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.58);
+}
+
+.animation-panel {
+  width: min(980px, 100%);
+  max-height: 92vh;
+  overflow: auto;
+  padding: 20px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.3);
+}
+
+.animation-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.animation-header h3 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.animation-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 15 / 7;
+  border: 1px solid #d9e1ec;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.animation-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 12px;
+}
+
+.animation-controls input[type='range'] {
+  flex: 1 1 240px;
+  min-width: 160px;
+  accent-color: #2563eb;
+}
+
+.animation-clock {
+  min-width: 92px;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: right;
+}
+
+.animation-speed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #52627a;
+  font-size: 0.9rem;
+}
+
+.animation-speed select {
+  min-height: 36px;
+  padding: 4px 8px;
+}
+
+.animation-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  color: #52627a;
+  font-size: 0.86rem;
+}
+
+.animation-legend span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.animation-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.animation-caption {
+  margin: 8px 0 0;
+  font-size: 0.86rem;
+}
+
 .plan-why {
   margin: -8px 0 18px;
   color: #3d4b60;

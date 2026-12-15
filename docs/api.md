@@ -515,6 +515,14 @@ Latest recommendation per period:
 "simulated estimates — validate with field observations"}`
 `404` if no optimization has run yet.
 
+### POST /projects/{id}/periods/{period_id}/animation
+Record (or read the cache of) a short FCD clip for the in-app player:
+`200` → `{period_id, period_label, window, duration_s, sample_s, bounds,
+types, edges, frames}` where each frame is `{t, vehicles: [[x, y, angle,
+typeIndex], ...]}`. Cached in the period workdir by the flow/program bytes.
+`404`/`409` follow the same rules as `/play`; `500 SUMO_FAILED` when SUMO
+cannot record the clip.
+
 ### POST /projects/{id}/periods/{period_id}/play
 Local desktop app only: launch the stored period plan in `sumo-gui`.
 `200` → `{"status": "launched", "period_id": ..., "message": "SUMO simulation opened in a new window."}`

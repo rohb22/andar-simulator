@@ -38,6 +38,7 @@
   .back-link,
   .page-heading,
   .simulation-note,
+  .animation-overlay,
   .screen-only {
     display: none !important;
   }

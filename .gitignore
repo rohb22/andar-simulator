@@ -6,3 +6,4 @@ data/*
 !data/demo/
 node_modules/
 dist/
+build/

@@ -574,6 +574,30 @@ export interface PlayResponse {
   message: string
 }
 
+/** One recorded SUMO frame: time and `[x, y, angle, typeIndex]` vehicles. */
+export interface AnimationFrame {
+  t: number
+  vehicles: Array<[number, number, number, number]>
+}
+
+export interface AnimationEdge {
+  id: string
+  points: Array<[number, number]>
+}
+
+/** Compact recorded simulation for the in-app canvas player. */
+export interface AnimationResponse {
+  period_id: string
+  period_label: string
+  window: string
+  duration_s: number
+  sample_s: number
+  bounds: { minX: number; minY: number; maxX: number; maxY: number }
+  types: string[]
+  edges: AnimationEdge[]
+  frames: AnimationFrame[]
+}
+
 export interface PlansResponse {
   generated_at: IsoDateTime
   plans: PlanOutput[]

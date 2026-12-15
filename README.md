@@ -157,10 +157,10 @@ cd ..
 - Data lives in `%LOCALAPPDATA%\ANDAR\data`, not in the repo.
 - The default runtime profile is **field** (2 seeds, 15-minute eval, 12
   candidates). Development/test uses `ANDAR_PROFILE=thorough`.
-- In the local app, each plan card has **Play simulation**, which opens
-  `sumo-gui` with the same flows and best plan used by the analysis.
+- Each plan card has **Play simulation**: it opens the native SUMO GUI with the
+  same flows and best plan used by the analysis (the real simulation view).
 - The current source-run launcher is the packaging base; the installer bundles
-  Python, SUMO and the built frontend.
+  Python, SUMO (including `sumo-gui`) and the built frontend.
 
 ## Deployment
 

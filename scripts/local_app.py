@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -34,7 +35,13 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 # The local build must be produced with VITE_API_URL empty so the React app calls
 # the same origin. `npm run build:local` does that.
-DEFAULT_DIST = REPO_ROOT / "frontend" / "dist"
+if getattr(sys, "frozen", False):
+    BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    DEFAULT_DIST = BUNDLE_ROOT / "frontend_dist"
+    DEFAULT_SUMO_HOME = BUNDLE_ROOT / "sumo"
+else:
+    DEFAULT_DIST = REPO_ROOT / "frontend" / "dist"
+    DEFAULT_SUMO_HOME = None
 
 
 def default_data_dir() -> Path:
@@ -52,6 +59,19 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def edge_binary() -> str | None:
+    """Microsoft Edge's app mode gives a real window without Electron."""
+    candidates = [
+        os.environ.get("ANDAR_EDGE_PATH", ""),
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return None
+
+
 def wait_until_ready(url: str, timeout_s: float = 20.0) -> None:
     deadline = time.time() + timeout_s
     last_error: Exception | None = None
@@ -66,7 +86,16 @@ def wait_until_ready(url: str, timeout_s: float = 20.0) -> None:
     raise RuntimeError(f"the local backend did not answer {url}: {last_error}")
 
 
+def _ensure_std_streams() -> None:
+    """A --windowed PyInstaller exe has no stdout/stderr; uvicorn expects them."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
 def main() -> int:
+    _ensure_std_streams()
     parser = argparse.ArgumentParser(description="Run ANDAR as a local app")
     parser.add_argument(
         "--browser",
@@ -102,6 +131,8 @@ def main() -> int:
     os.environ["ANDAR_SERVE_FRONTEND"] = "1"
     os.environ["ANDAR_FRONTEND_DIST"] = str(dist)
     os.environ["ANDAR_DATA_DIR"] = str(data)
+    if DEFAULT_SUMO_HOME is not None:
+        os.environ.setdefault("ANDAR_SUMO_HOME", str(DEFAULT_SUMO_HOME))
     if os.environ.get("ANDAR_SUMO_HOME"):
         os.environ["SUMO_HOME"] = os.environ["ANDAR_SUMO_HOME"]
 
@@ -111,7 +142,13 @@ def main() -> int:
 
     port = free_port()
     url = f"http://127.0.0.1:{port}/"
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        log_config=None,
+    )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="andar-local", daemon=True)
     thread.start()
@@ -125,8 +162,8 @@ def main() -> int:
             try:
                 import webview
             except ImportError:
-                print("pywebview is not installed; opening the default browser instead.")
-            else:
+                webview = None
+            if webview is not None:
                 webview.create_window(
                     "ANDAR — traffic plan",
                     url,
@@ -136,6 +173,22 @@ def main() -> int:
                 )
                 webview.start()
                 return 0
+
+            edge = edge_binary()
+            if edge is not None:
+                print("Opening ANDAR in an Edge app window.")
+                app = subprocess.Popen(
+                    [
+                        edge,
+                        f"--app={url}",
+                        "--window-size=1400,950",
+                        "--disable-features=Translate",
+                    ]
+                )
+                app.wait()
+                return 0
+
+            print("No app window is available; opening the default browser.")
 
         webbrowser.open(url)
         print("Press Ctrl+C to close ANDAR.")

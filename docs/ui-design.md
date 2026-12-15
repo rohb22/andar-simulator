@@ -84,12 +84,14 @@ rather than a tile screenshot: tiles may not load offline, print in colour, and
 carry attribution; a vector schematic is crisp, free, and uses the same kept
 arms and street names as the plan.
 
-## Local simulation playback
+## Simulation playback
 
-In the installed desktop app (origin `127.0.0.1`/`localhost` only), each period
-card shows **Play simulation**. It opens `sumo-gui` with the same flows, network
-and best plan used by the analysis. The button is hidden on the cloud build and
-in print. It is the actual SUMO animation, not a reconstruction.
+In the installed desktop app (`127.0.0.1`/`localhost` only), each period card
+has **Play simulation**. It opens the **native SUMO GUI** with the same flows,
+network and best plan used by the analysis — real SUMO vehicle visuals, signals
+and queue behaviour. The button is hidden on the cloud build and in print. The
+older in-app canvas clip endpoint remains as an optional fallback/preview, but
+the native window is the default because it is the real simulation view.
 
 ## Operator timing clamps (advanced timing option)
 

@@ -55,8 +55,7 @@ export default function PlansPage({
   const [playError, setPlayError] = useState<unknown>(null)
   const [playNote, setPlayNote] = useState<string | null>(null)
 
-  // Only the installed desktop app can open a SUMO window; the cloud build
-  // never shows this control.
+  // The native SUMO GUI only makes sense in the installed desktop app.
   const canPlay =
     typeof window !== 'undefined' &&
     (window.location.hostname === '127.0.0.1' ||
